@@ -28,7 +28,9 @@ Cada JSON tiene campos compartidos y un bloque por usuario:
 }
 ```
 
-Al guardar, la app vuelve a leer el archivo del servidor y cambia solo su parte, para no pisar lo que haya escrito el otro usuario. Sin cobertura, los cambios quedan en el móvil y se envían al volver la conexión.
+Al guardar, la app envía un **parche** con solo los campos que el usuario ha cambiado en el formulario (no la ficha entera). El parche se aplica sobre la última versión del servidor y se escribe con `If-Match` (eTag): si el archivo ha cambiado entretanto, Graph responde 412, la app relee y vuelve a aplicar el parche. Las fichas nuevas se crean con `conflictBehavior=fail` (409 si ya existe). Vuelos, hoteles y fotos se modifican elemento a elemento, no como lista completa. Si el resultado es igual a lo que ya hay en el servidor, no se escribe nada. Sin cobertura, los cambios quedan en el móvil y se envían al volver la conexión.
+
+**Escrituras fuera de la app:** cualquier script que escriba directamente en esta carpeta debe seguir la misma regla (leer, cambiar solo sus campos y escribir con `If-Match`). Si reescribe archivos completos, deshará cambios hechos desde la app.
 
 ## Para activarlo
 

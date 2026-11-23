@@ -25,6 +25,20 @@
     del(k) { try { localStorage.removeItem(k); } catch (e) { /* nada */ } }
   };
 
+  // Foto de los valores de un formulario (solo campos con name): sirve para guardar
+  // únicamente lo que el usuario ha cambiado y no reescribir el resto con valores viejos.
+  function valoresForm(form) {
+    const v = {};
+    for (const el of form.elements) {
+      if (!el.name || el.type === 'file' || el.type === 'submit' || el.type === 'button') continue;
+      if (el.type === 'checkbox') v[el.name] = el.checked;
+      else if (el.type === 'radio') { if (!(el.name in v)) v[el.name] = ''; if (el.checked) v[el.name] = el.value; }
+      else v[el.name] = String(el.value || '').trim();
+    }
+    return v;
+  }
+  const camposCambiados = (antes, ahora) => new Set(Object.keys(ahora).filter(k => antes[k] !== ahora[k]));
+
   function fechaCorta(iso) {
     if (!iso) return '';
     const d = new Date(iso + 'T00:00:00');
@@ -136,6 +150,7 @@
 
   // Guardado de un documento: actualiza el estado con la versión resultante
   async function parchear(ruta, parche) {
+    if (parche && parche.set && !Object.keys(parche.set).length) delete parche.set;
     const doc = await store.parchear(ruta, parche);
     if (ruta === VIAJE) state.viaje = Object.assign({ vuelos: [], hoteles: [], usuarios: {} }, doc);
     else {
@@ -710,15 +725,20 @@
         <div class="pie"><button type="button" class="btn soft" data-ver-ficha>Ficha completa</button><button type="submit" class="btn primary">Guardar</button></div>
       </form>`);
     const form = m.querySelector('form');
+    const inicial = valoresForm(form);
     form.querySelector('[data-ver-ficha]').addEventListener('click', () => { cerrarModal(); abrirFicha(id); });
     form.addEventListener('submit', async ev => {
       ev.preventDefault();
-      const fd = new FormData(form);
-      const g = k => String(fd.get(k) || '').trim();
-      const datos = { confirmacion: g('confirmacion') || 'pendiente', fecha: g('fecha'), hora: g('hora'), quien: g('quien'), separable: fd.get('separable') === 'on', rango: g('rango'), lugarVisita: g('lugarVisita'), notaPlan: g('notaPlan'), plan: true };
-      const cambioDia = (e.fecha || '') !== datos.fecha;
+      const ahora = valoresForm(form);
+      const cambios = camposCambiados(inicial, ahora);
+      // Solo los campos que el usuario ha tocado: el resto se queda como esté en el servidor
+      const datos = {};
+      cambios.forEach(k => { datos[k] = k === 'confirmacion' ? (ahora[k] || 'pendiente') : ahora[k]; });
+      if (e.plan !== true) datos.plan = true;
+      if (e.visita !== true) datos.visita = true;
+      const cambioDia = cambios.has('fecha');
       if (cambioDia) { const orig = e.fechaPlan || e.fecha || ''; datos.fechaPlan = orig && orig !== datos.fecha ? orig : ''; }
-      datos.visita = true;
+      if (!Object.keys(datos).length) { cerrarModal(); toast('Sin cambios'); return; }
       await parchear(rutaEmpresa(e.id), { set: datos });
       cerrarModal();
       pintar();
@@ -1011,19 +1031,21 @@
         </div>
       </form>`);
     const form = m.querySelector('form');
+    const inicial = valoresForm(form);
     form.addEventListener('submit', async e => {
       e.preventDefault();
-      const fd = new FormData(form), datos = {};
-      esq.campos.forEach(c => { datos[c.k] = String(fd.get(c.k) || '').trim(); });
-      const lista = state.viaje[esq.lista].map(x => x.id === id ? Object.assign({}, x, datos) : x);
-      if (!actual) lista.push(Object.assign({ id: uid() }, datos));
-      await parchear(VIAJE, { set: { [esq.lista]: lista } });
+      const ahora = valoresForm(form);
+      // Se envía solo este elemento de la lista (y en edición, solo sus campos cambiados):
+      // así no se pisan los vuelos u hoteles que el otro usuario haya añadido o cambiado.
+      const item = {};
+      (actual ? [...camposCambiados(inicial, ahora)] : esq.campos.map(c => c.k)).forEach(k => { item[k] = ahora[k]; });
+      if (Object.keys(item).length) await parchear(VIAJE, { listas: [{ lista: esq.lista, id: actual ? id : uid(), item }] });
       cerrarModal();
     });
     const b = form.querySelector('[data-borrar]');
     if (b) b.addEventListener('click', async () => {
       if (!confirm('¿Eliminar este ' + esq.titulo + '? Desaparece para los dos.')) return;
-      await parchear(VIAJE, { set: { [esq.lista]: state.viaje[esq.lista].filter(x => x.id !== id) } });
+      await parchear(VIAJE, { listas: [{ lista: esq.lista, quitar: id }] });
       cerrarModal();
     });
   }
@@ -1120,25 +1142,37 @@
     if (e) cargarMiniaturas(m);
 
     const form = m.querySelector('form');
+    const inicial = valoresForm(form);
     form.addEventListener('submit', async ev => {
       ev.preventDefault();
-      const fd = new FormData(form);
-      const g = k => String(fd.get(k) || '').trim();
-      const datos = { tipo };
-      [...comunes, ...contacto].forEach(c => { datos[c.k] = g(c.k); });
-      if (!datos.nombre) { toast('Pon al menos el nombre de la empresa'); return; }
-      if (tipo === 'seleccionada') datos.prioritaria = fd.get('prioritaria') === 'on';
-      const datosFeria = conFeria ? { pabellon: g('f_pabellon'), stand: g('f_stand'), categoria: fd.get('f_categoria') || 'principal', ident: g('f_ident'), visitado: fd.get('f_visitado') === 'on' } : null;
-      if (conFeria) datos.competidor = fd.get('competidor') === 'on';
+      const ahora = valoresForm(form);
+      if (!ahora.nombre) { toast('Pon al menos el nombre de la empresa'); return; }
+      // Ficha existente: solo los campos que el usuario ha cambiado. Ficha nueva: todos.
+      // Antes se reescribían todos con los valores del momento de abrir la ficha, lo que
+      // deshacía cambios hechos entretanto por el otro usuario (o en otro dispositivo).
+      const cambios = e ? camposCambiados(inicial, ahora) : new Set(Object.keys(ahora));
+      const datos = e ? {} : { tipo };
+      [...comunes, ...contacto].forEach(c => { if (cambios.has(c.k)) datos[c.k] = ahora[c.k]; });
+      if (tipo === 'seleccionada' && cambios.has('prioritaria')) datos.prioritaria = ahora.prioritaria;
+      // Datos de feria: en la ficha de feria, o en la ficha de feria unida si la principal es otra
+      const datosFeria = {};
+      if (conFeria) {
+        [['f_pabellon', 'pabellon'], ['f_stand', 'stand'], ['f_ident', 'ident'], ['f_visitado', 'visitado']].forEach(([f, k]) => { if (cambios.has(f)) datosFeria[k] = ahora[f]; });
+        if (cambios.has('f_categoria')) datosFeria.categoria = ahora.f_categoria || 'principal';
+        if (cambios.has('competidor')) datos.competidor = ahora.competidor;
+      }
       if (tipo === 'feria') Object.assign(datos, datosFeria);
-      const plan = tipo === 'visita' ? true : fd.get('plan') === 'on';
-      Object.assign(datos, { plan, visita: plan, fecha: g('fecha'), hora: g('hora'), confirmacion: g('confirmacion') || 'pendiente', quien: g('quien'), rango: g('rango'),
-        lugarVisita: g('lugarVisita'), notaPlan: g('notaPlan'), visitaHecha: fd.get('visitaHecha') === 'on' });
-      if (e && (e.fecha || '') !== datos.fecha) { const orig = e.fechaPlan || e.fecha || ''; datos.fechaPlan = orig && orig !== datos.fecha ? orig : ''; }
+      if (tipo === 'visita') { if (!e || e.plan !== true) datos.plan = true; if (!e || e.visita !== true) datos.visita = true; }
+      else if (cambios.has('plan')) { datos.plan = ahora.plan; datos.visita = ahora.plan; }
+      ['fecha', 'hora', 'quien', 'rango', 'lugarVisita', 'notaPlan', 'visitaHecha'].forEach(k => { if (cambios.has(k)) datos[k] = ahora[k]; });
+      if (cambios.has('confirmacion')) datos.confirmacion = ahora.confirmacion || 'pendiente';
+      if (e && cambios.has('fecha')) { const orig = e.fechaPlan || e.fecha || ''; datos.fechaPlan = orig && orig !== datos.fecha ? orig : ''; }
       const nuevoId = e ? e.id : uid();
       if (!e) datos.id = nuevoId;
-      await parchear(rutaEmpresa(nuevoId), { set: datos });
-      if (fer && fer.id && tipo !== 'feria') await parchear(rutaEmpresa(fer.id), { set: datosFeria });   // los datos de feria siguen en su ficha
+      const escribeFeria = fer && fer.id && tipo !== 'feria' && Object.keys(datosFeria).length > 0;
+      if (e && !Object.keys(datos).length && !escribeFeria) { cerrarModal(); toast('Sin cambios'); return; }
+      if (Object.keys(datos).length) await parchear(rutaEmpresa(nuevoId), { set: datos });
+      if (escribeFeria) await parchear(rutaEmpresa(fer.id), { set: datosFeria });   // los datos de feria siguen en su ficha
       if (e) { cerrarModal(); pintar(); toast('Ficha guardada'); }
       else { pintar(); abrirFicha(nuevoId); toast('Empresa creada. Ya puedes añadir notas y fotos.'); }
     });
@@ -1167,8 +1201,7 @@
         ev.preventDefault();
         if (!confirm('¿Eliminar esta foto?')) return;
         const ruta = del.dataset.borrarFoto;
-        const fotos = (bloque(empresaPorId(e.id)).fotos || []).filter(f => f.ruta !== ruta);
-        await parchear(rutaEmpresa(e.id), { usuario: state.user, bloque: { fotos } });
+        await parchear(rutaEmpresa(e.id), { usuario: state.user, fotos: { quitar: [ruta] } });
         await store.borrarFoto(ruta);
         refrescarBloque(e.id);
         return;
@@ -1241,8 +1274,8 @@
       await store.subirFoto(ruta, blob);
       nuevas.push({ ruta, fecha: new Date().toISOString() });
     }
-    const actuales = bloque(empresaPorId(id)).fotos || [];
-    await parchear(rutaEmpresa(id), { usuario: state.user, bloque: { fotos: actuales.concat(nuevas) } });
+    // Solo las fotos nuevas: si hay fotos subidas desde otro dispositivo, se conservan
+    await parchear(rutaEmpresa(id), { usuario: state.user, fotos: { add: nuevas } });
   }
 
   function verFoto(src) {
@@ -1566,23 +1599,32 @@
       empresas.push(d);
     }));
 
-    const partes = [vuelos && vuelos.length + ' vuelos', hoteles && hoteles.length + ' hoteles', empresas.length && empresas.length + ' empresas'].filter(Boolean);
-    if (!partes.length) { toast('No he encontrado datos en el Excel'); return; }
-    if (!confirm('Se van a cargar ' + partes.join(', ') + '.\n\nVuelos y hoteles sustituyen a los actuales. Las empresas que ya existan (mismo nombre) se actualizan y conservan sus notas y fotos. ¿Continuar?')) return;
-    if (vuelos || hoteles) await parchear(VIAJE, { set: Object.assign({}, vuelos ? { vuelos } : {}, hoteles ? { hoteles } : {}) });
+    // Se calcula antes qué va a cambiar de verdad, para enseñarlo y escribir solo eso
+    const nuevas = [], actualizar = [];
+    let sinCambios = 0;
     for (const d of empresas) {
       const previa = state.empresas.find(x => norm(x.nombre) === norm(d.nombre) && tipoDe(x) === d.tipo);
-      if (!previa) { d.id = uid(); await parchear(rutaEmpresa(d.id), { set: d }); continue; }
-      // Empresa ya existente: solo se actualizan los datos que el Excel trae con valor.
+      if (!previa) { nuevas.push(d); continue; }
+      // Empresa ya existente: solo los datos que el Excel trae con valor y que son distintos.
       // Así no se borra lo escrito en la app (contacto, email…) ni las notas y fotos.
       const cambios = {};
       Object.keys(d).forEach(k => {
         const v = d[k];
-        if (k === 'prep') cambios.prep = v; // la preparación viene siempre entera del Excel
-        else if (typeof v === 'boolean' || (v != null && String(v).trim() !== '')) cambios[k] = v;
+        const conValor = k === 'prep' || typeof v === 'boolean' || (v != null && String(v).trim() !== '');
+        if (conValor && !window.mismoContenido(v, previa[k])) cambios[k] = v; // la preparación viene siempre entera del Excel
       });
-      await parchear(rutaEmpresa(previa.id), { set: cambios });
+      if (Object.keys(cambios).length) actualizar.push({ previa, cambios }); else sinCambios++;
     }
+    const partes = [vuelos && vuelos.length + ' vuelos', hoteles && hoteles.length + ' hoteles', nuevas.length && nuevas.length + ' empresas nuevas',
+      actualizar.length && actualizar.length + ' empresas con cambios'].filter(Boolean);
+    if (!partes.length) { toast(empresas.length ? 'El Excel no trae cambios (' + sinCambios + ' empresas iguales)' : 'No he encontrado datos en el Excel'); return; }
+    const detalle = actualizar.slice(0, 15).map(a => '· ' + a.previa.nombre + ': ' + Object.keys(a.cambios).join(', ')).join('\n') + (actualizar.length > 15 ? '\n· …y ' + (actualizar.length - 15) + ' más' : '');
+    if (!confirm('Se van a cargar ' + partes.join(', ') + (sinCambios ? ' (' + sinCambios + ' sin cambios)' : '') + '.\n\n'
+      + (vuelos || hoteles ? 'Vuelos y hoteles sustituyen a los actuales.\n' : '')
+      + (actualizar.length ? 'Empresas que se modifican (se conservan sus notas y fotos):\n' + detalle + '\n\n' : '') + '¿Continuar?')) return;
+    if (vuelos || hoteles) await parchear(VIAJE, { set: Object.assign({}, vuelos ? { vuelos } : {}, hoteles ? { hoteles } : {}) });
+    for (const d of nuevas) { d.id = uid(); await parchear(rutaEmpresa(d.id), { set: d }); }
+    for (const { previa, cambios } of actualizar) await parchear(rutaEmpresa(previa.id), { set: cambios });
     if (empresas.length) state.tab = ({ visita: 'planning', seleccionada: 'seleccionadas', desguace: 'desguaces' })[empresas[0].tipo] || 'eventos';
     pintar();
     toast('Importado: ' + partes.join(', '));

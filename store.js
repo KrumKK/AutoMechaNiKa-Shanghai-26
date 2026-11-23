@@ -55,17 +55,54 @@
   };
 
   // ---------- Parches: la única forma de modificar un documento ----------
-  // { set: {campos compartidos}, usuario: 'Krum', bloque: {campos del usuario} }
+  // Un parche describe SOLO lo que el usuario ha cambiado; se aplica sobre la última versión
+  // del servidor, así que los demás campos (y lo que haya cambiado el otro usuario) se respetan.
+  //   set:     { campo: valor }                      campos compartidos que cambian
+  //   usuario: 'Krum'
+  //   bloque:  { campo: valor }                      campos del bloque del usuario
+  //   fotos:   { add: [{ruta, fecha}], quitar: [ruta] }   fotos del bloque del usuario
+  //   listas:  [{ lista, id, item }] | [{ lista, quitar: id }]   elementos de listas (vuelos, hoteles)
   function aplicarParche(doc, p) {
     const d = (doc && typeof doc === 'object') ? JSON.parse(JSON.stringify(doc)) : {};
-    if (p.set) Object.assign(d, p.set);
-    if (p.usuario && p.bloque) {
+    if (p.set) Object.assign(d, JSON.parse(JSON.stringify(p.set)));
+    if (p.usuario && (p.bloque || p.fotos)) {
       d.usuarios = d.usuarios || {};
-      d.usuarios[p.usuario] = Object.assign({}, d.usuarios[p.usuario] || {}, p.bloque);
+      const b = Object.assign({}, d.usuarios[p.usuario] || {}, p.bloque || {});
+      if (p.fotos) {
+        const quitar = new Set(p.fotos.quitar || []);
+        const fotos = (b.fotos || []).filter(f => !quitar.has(f.ruta));
+        (p.fotos.add || []).forEach(f => { if (!fotos.some(x => x.ruta === f.ruta)) fotos.push(f); });
+        b.fotos = fotos;
+      }
+      d.usuarios[p.usuario] = b;
     }
+    (p.listas || []).forEach(op => {
+      const lista = Array.isArray(d[op.lista]) ? d[op.lista] : [];
+      if (op.quitar) { d[op.lista] = lista.filter(x => x.id !== op.quitar); return; }
+      const i = lista.findIndex(x => x.id === op.id);
+      if (i >= 0) lista[i] = Object.assign({}, lista[i], op.item);
+      else lista.push(Object.assign({ id: op.id }, op.item));
+      d[op.lista] = lista;
+    });
     d.actualizado = new Date().toISOString();
     return d;
   }
+
+  // Un parche sin contenido no debe generar escritura
+  function parcheVacio(p) {
+    if (!p) return true;
+    const vacio = o => !o || !Object.keys(o).length;
+    return vacio(p.set) && (!p.usuario || (vacio(p.bloque) && (!p.fotos || (!(p.fotos.add || []).length && !(p.fotos.quitar || []).length))))
+      && !(p.listas || []).length;
+  }
+
+  // Comparación de contenido ignorando la marca de tiempo (y el orden de las claves)
+  function estable(v) {
+    if (Array.isArray(v)) return '[' + v.map(estable).join(',') + ']';
+    if (v && typeof v === 'object') return '{' + Object.keys(v).filter(k => k !== 'actualizado' && v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + estable(v[k])).join(',') + '}';
+    return JSON.stringify(v);
+  }
+  const mismoContenido = (a, b) => estable(a) === estable(b);
 
   let contador = 0;
   const claveCola = () => String(Date.now()).padStart(15, '0') + '-' + String(contador++).padStart(4, '0');
@@ -85,7 +122,13 @@
         for (const k of claves) { const d = await idb.get('docs', k); if (d) docs.push(d); }
         return docs;
       },
-      async parchear(ruta, p) { const d = aplicarParche(await idb.get('docs', ruta), p); await idb.put('docs', ruta, d); aviso(); return d; },
+      async parchear(ruta, p) {
+        const actual = await idb.get('docs', ruta);
+        if (parcheVacio(p) && actual) return actual;
+        const d = aplicarParche(actual, p);
+        if (actual && mismoContenido(actual, d)) return actual;
+        await idb.put('docs', ruta, d); aviso(); return d;
+      },
       async borrar(ruta) { await idb.del('docs', ruta); aviso(); },
       async subirFoto(ruta, blob) { await idb.put('fotos', ruta, blob); aviso(); },
       async leerFoto(ruta) { return (await idb.get('fotos', ruta)) || null; },
@@ -159,14 +202,78 @@
       return r.json();
     }
 
-    async function escribirRemoto(ruta, cuerpo, tipo) {
-      const r = await graph(rutaArchivo(ruta) + ':/content', {
-        method: 'PUT', headers: { 'Content-Type': tipo || 'application/json' },
+    // Lectura con su eTag (metadatos + contenido). null si el archivo no existe.
+    async function leerRemotoConEtag(ruta) {
+      const m = await graph(rutaArchivo(ruta) + '?$select=eTag');
+      if (m.status === 404) return { doc: null, eTag: null };
+      if (!m.ok) throw new Error('Lectura HTTP ' + m.status);
+      const { eTag } = await m.json();
+      const doc = await leerRemoto(ruta);
+      return { doc, eTag: doc ? eTag : null };
+    }
+
+    // Escritura. Con condicion:
+    //   { eTag: '…' } → solo si el archivo sigue en esa versión (si no, 412)
+    //   { nuevo: true } → solo si el archivo todavía no existe (si no, 409)
+    let ifMatchAdmitido = true;
+    async function escribirRemoto(ruta, cuerpo, tipo, condicion) {
+      const headers = { 'Content-Type': tipo || 'application/json' };
+      let url = rutaArchivo(ruta) + ':/content';
+      if (condicion && condicion.eTag && ifMatchAdmitido) headers['If-Match'] = condicion.eTag;
+      if (condicion && condicion.nuevo) url += '?@microsoft.graph.conflictBehavior=fail';
+      const enviar = () => graph(url, {
+        method: 'PUT', headers,
         body: tipo ? cuerpo : JSON.stringify(cuerpo),
         espera: tipo ? 120000 : 20000 // fotos y documentos: más margen con mala conexión
       });
-      if (!r.ok) throw new Error('Escritura HTTP ' + r.status);
+      let r = await enviar();
+      if (r.status === 400 && headers['If-Match']) {
+        // Salvaguarda: si el servidor no acepta el eTag como condición, se sigue sin ella (comportamiento anterior)
+        console.warn('If-Match rechazado (400); se continúa sin escritura condicional');
+        ifMatchAdmitido = false;
+        delete headers['If-Match'];
+        r = await enviar();
+      }
+      if (!r.ok) { const err = new Error('Escritura HTTP ' + r.status); err.status = r.status; throw err; }
       return r.json().catch(() => null);
+    }
+
+    // Envía un parche: lo aplica sobre la última versión conocida del servidor y escribe
+    // solo si esa versión no ha cambiado entretanto (eTag). Si cambió, relee y repite.
+    async function enviarParche(ruta, parche) {
+      let eTag = await idb.get('meta', 'etag:' + ruta);
+      let base = await idb.get('meta', 'base:' + ruta);
+      let releer = !eTag || base === undefined;
+      for (let intento = 0; intento < 5; intento++) {
+        if (releer) ({ doc: base, eTag } = await leerRemotoConEtag(ruta));
+        const nuevo = aplicarParche(base, parche);
+        if (base && mismoContenido(base, nuevo)) {
+          // El servidor ya tiene ese contenido: no se escribe
+          await idb.put('docs', ruta, base);
+          await guardarBase(ruta, base, eTag);
+          return;
+        }
+        try {
+          const info = await escribirRemoto(ruta, nuevo, null, base ? { eTag } : { nuevo: true });
+          await idb.put('docs', ruta, nuevo);
+          await guardarBase(ruta, nuevo, info && info.eTag);
+          return;
+        } catch (e) {
+          if (e.status === 412 || e.status === 409) { releer = true; continue; }
+          throw e;
+        }
+      }
+      throw new Error('conflicto de versiones repetido en ' + ruta);
+    }
+
+    async function guardarBase(ruta, doc, eTag) {
+      if (eTag) {
+        await idb.put('meta', 'etag:' + ruta, eTag);
+        await idb.put('meta', 'base:' + ruta, doc);
+      } else {
+        await idb.del('meta', 'etag:' + ruta);
+        await idb.del('meta', 'base:' + ruta);
+      }
     }
 
     async function borrarRemoto(ruta) {
@@ -189,14 +296,11 @@
           const c = await idb.get('cola', k);
           if (c) {
             if (c.tipo === 'parche') {
-              // Leer lo último del servidor y aplicar solo nuestro cambio: no pisamos lo del otro usuario
-              const remoto = await leerRemoto(c.ruta);
-              const nuevo = aplicarParche(remoto, c.parche);
-              const info = await escribirRemoto(c.ruta, nuevo);
-              await idb.put('docs', c.ruta, nuevo);
-              if (info && info.eTag) await idb.put('meta', 'etag:' + c.ruta, info.eTag);
+              // Solo nuestro cambio, sobre la última versión del servidor: no pisamos lo del otro usuario
+              await enviarParche(c.ruta, c.parche);
             } else if (c.tipo === 'borrar') {
               await borrarRemoto(c.ruta);
+              await guardarBase(c.ruta, null, null);
             } else if (c.tipo === 'foto') {
               const blob = await idb.get('fotos', c.ruta);
               if (blob) await escribirRemoto(c.ruta, blob, blob.type || 'image/jpeg');
@@ -225,7 +329,9 @@
         presentes.add(ruta);
         if ((await idb.get('meta', 'etag:' + ruta)) !== it.eTag) {
           const doc = await leerRemoto(ruta);
-          if (doc) { await idb.put('docs', ruta, doc); await idb.put('meta', 'etag:' + ruta, it.eTag); }
+          // Si el contenido cambió entre el listado y la lectura, el eTag no le corresponde:
+          // la siguiente escritura condicional fallará (412), releerá y se corregirá sola.
+          if (doc) { await idb.put('docs', ruta, doc); await guardarBase(ruta, doc, it.eTag); }
         }
       }
       return presentes;
@@ -247,7 +353,7 @@
           const enServidor = await sincronizarCarpeta('empresas/');
           // Quitar del móvil las empresas que el otro usuario eliminó
           for (const k of await idb.keys('docs')) {
-            if (String(k).startsWith('empresas/') && !enServidor.has(k)) { await idb.del('docs', k); await idb.del('meta', 'etag:' + k); }
+            if (String(k).startsWith('empresas/') && !enServidor.has(k)) { await idb.del('docs', k); await guardarBase(k, null, null); }
           }
           estado({ tipo: 'ok', texto: 'SharePoint: sincronizado' });
           return true;
@@ -264,7 +370,10 @@
         return docs;
       },
       async parchear(ruta, p) {
-        const d = aplicarParche(await idb.get('docs', ruta), p);
+        const actual = await idb.get('docs', ruta);
+        if (parcheVacio(p) && actual) return actual;
+        const d = aplicarParche(actual, p);
+        if (actual && mismoContenido(actual, d)) return actual;   // nada que guardar
         await idb.put('docs', ruta, d);
         await encolar({ tipo: 'parche', ruta, parche: p });
         return d;
@@ -298,4 +407,5 @@
     return (cfg.SHAREPOINT && cfg.SHAREPOINT.activo) ? StoreSharePoint(cfg.SHAREPOINT) : StoreMovil();
   };
   window.aplicarParche = aplicarParche;
+  window.mismoContenido = mismoContenido;
 })();
