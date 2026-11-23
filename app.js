@@ -9,7 +9,9 @@
   // ═══════════ Utilidades ═══════════
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const nat = (a, b) => String(a || '').localeCompare(String(b || ''), 'es', { numeric: true, sensitivity: 'base' });
+  // Un solo comparador: localeCompare con opciones crea uno nuevo en cada llamada (lento al ordenar listas)
+  const COLLATOR = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
+  const nat = (a, b) => COLLATOR.compare(String(a || ''), String(b || ''));
   const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
   const dos = n => String(n).padStart(2, '0');
   const color = u => 'u' + Math.max(0, CFG.USUARIOS.indexOf(u));
@@ -122,8 +124,23 @@
     .sort((a, b) => ((a.prep || {}).numero || 99) - ((b.prep || {}).numero || 99) || nat(a.nombre, b.nombre));
   const origenTxt = e => ({ seleccionada: 'Seleccionada', desguace: 'Desguace', visita: 'Otra' })[tipoDe(e)] || 'Otra';
   // Empresa de la feria que corresponde a una seleccionada (por nombre)
-  const empresaFeria = e => e && e.enFeria ? feria().find(f => norm(f.nombre) === norm(e.enFeria)) : null;
-  const empresaPorId = id => state.empresas.find(e => e.id === id);
+  // Índices por id y por nombre de feria. Se rehacen cuando cambia la lista (recargar, borrar)
+  // o cuando se guarda un documento (parchear llama a invalidarIndices). Conservan el primer
+  // elemento de cada clave, igual que el find() al que sustituyen.
+  let indices = null;
+  const invalidarIndices = () => { indices = null; };
+  function getIndices() {
+    if (indices && indices.lista === state.empresas) return indices;
+    const porId = new Map(), feriaPorNombre = new Map();
+    for (const e of state.empresas) {
+      if (!porId.has(e.id)) porId.set(e.id, e);
+      if (tipoDe(e) === 'feria') { const k = norm(e.nombre); if (!feriaPorNombre.has(k)) feriaPorNombre.set(k, e); }
+    }
+    indices = { lista: state.empresas, porId, feriaPorNombre };
+    return indices;
+  }
+  const empresaFeria = e => e && e.enFeria ? getIndices().feriaPorNombre.get(norm(e.enFeria)) : null;
+  const empresaPorId = id => getIndices().porId.get(id);
   // Una empresa, una ficha: la ficha de feria unida a Seleccionadas guarda solo los datos de feria; lo demás vive en la principal
   const principal = e => (e && e.unidaA && empresaPorId(e.unidaA)) || e;
   const feriaUnida = e => e && tipoDe(e) === 'seleccionada' && e.feriaId ? empresaPorId(e.feriaId) || null : null;
@@ -156,6 +173,7 @@
     else {
       const i = state.empresas.findIndex(e => rutaEmpresa(e.id) === ruta);
       if (i >= 0) state.empresas[i] = doc; else state.empresas.push(doc);
+      invalidarIndices();
     }
     return doc;
   }
@@ -183,7 +201,31 @@
   async function entrar(u) {
     state.user = u;
     root.innerHTML = '<div class="cargando"><img src="lizarte-logo.png" alt="Lizarte" width="200"><p>Cargando…</p></div>';
-    await store.iniciar();
+    await recargar();
+    const hayCopia = state.empresas.length > 0 || (await store.leer(VIAJE)) != null;
+    if (store.modo !== 'sharepoint' || !hayCopia) {
+      // Primera vez en este móvil (o modo sin servidor): hay que esperar a tener los datos
+      await store.iniciar();
+      await recargar();
+      pintar();
+      return;
+    }
+    // Ya hay copia en el móvil: se muestra al momento y SharePoint se sincroniza en segundo plano
+    pintar();
+    store.iniciar().then(aplicarSincronizacion).catch(e => console.warn('Sincronización inicial:', e));
+  }
+
+  // Tras sincronizar: repinta solo si han llegado cambios y el usuario no está escribiendo
+  // ni tiene una ficha abierta (si lo está, se repinta en la siguiente ocasión)
+  let repintarPendiente = false;
+  const usuarioOcupado = () => {
+    const a = document.activeElement;
+    return !!document.getElementById('modal') || !!(a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT'));
+  };
+  async function aplicarSincronizacion(r) {
+    if (r && r.cambios) repintarPendiente = true;
+    if (!repintarPendiente || !state.user || usuarioOcupado()) return;
+    repintarPendiente = false;
     await recargar();
     pintar();
   }
@@ -995,6 +1037,8 @@
     m.remove();
     document.body.classList.remove('con-modal');
     if (!sinRepintar && state.user) pintar();
+    // Cambios del servidor que llegaron con la ficha abierta
+    if (repintarPendiente) setTimeout(() => aplicarSincronizacion(), 0);
   }
 
   // ═══════════ Formularios de vuelo y hotel ═══════════
@@ -1241,12 +1285,19 @@
     cargarMiniaturas(m);
   }
 
+  // Miniaturas: hasta 4 descargas a la vez
   async function cargarMiniaturas(contenedor) {
-    for (const img of contenedor.querySelectorAll('img[data-foto]:not([src])')) {
-      const blob = await store.leerFoto(img.dataset.foto);
-      if (blob) { img.src = URL.createObjectURL(blob); img.dataset.blob = '1'; }
-      else img.alt = 'Foto no disponible sin conexión';
-    }
+    const imgs = Array.from(contenedor.querySelectorAll('img[data-foto]:not([src])'));
+    let i = 0;
+    const trabajador = async () => {
+      while (i < imgs.length) {
+        const img = imgs[i++];
+        const blob = await store.leerFoto(img.dataset.foto);
+        if (blob) { img.src = URL.createObjectURL(blob); img.dataset.blob = '1'; }
+        else img.alt = 'Foto no disponible sin conexión';
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, imgs.length) }, trabajador));
   }
 
   async function reducirFoto(file) {
@@ -1632,10 +1683,8 @@
 
   // ═══════════ Sincronización periódica con SharePoint ═══════════
   async function refrescar() {
-    if (!state.user || store.modo !== 'sharepoint' || document.hidden || document.getElementById('modal')) return;
-    const a = document.activeElement;
-    if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT')) return;
-    if (await store.sincronizar()) { await recargar(); pintar(); }
+    if (!state.user || store.modo !== 'sharepoint' || document.hidden || usuarioOcupado()) return;
+    await aplicarSincronizacion(await store.sincronizar());
   }
   setInterval(refrescar, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refrescar(); });

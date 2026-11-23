@@ -54,6 +54,35 @@
     keys: a => op(a, 'readonly', (s, m) => m ? Array.from(m.keys()) : s.getAllKeys())
   };
 
+  // Lectura en bloque de todas las entradas cuya clave empieza por un prefijo (una sola transacción).
+  // Devuelve un Map clave → valor.
+  async function leerPrefijo(almacen, prefijo) {
+    const db = await abrirDB();
+    if (!db) {
+      return new Map(Array.from(memoria[almacen].entries()).filter(([k]) => String(k).startsWith(prefijo)));
+    }
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(almacen, 'readonly');
+      const s = tx.objectStore(almacen);
+      const rango = IDBKeyRange.bound(prefijo, prefijo + '￿');
+      let claves = [], valores = [];
+      s.getAllKeys(rango).onsuccess = ev => { claves = ev.target.result; };
+      s.getAll(rango).onsuccess = ev => { valores = ev.target.result; };
+      // getAllKeys y getAll recorren el mismo rango en el mismo orden
+      tx.oncomplete = () => resolve(new Map(claves.map((k, i) => [k, valores[i]])));
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+  const listarDocs = async prefijo => Array.from((await leerPrefijo('docs', prefijo)).values()).filter(Boolean);
+
+  // Ejecuta tareas asíncronas con un máximo de 'limite' a la vez
+  async function enParalelo(items, limite, fn) {
+    let i = 0;
+    const trabajador = async () => { while (i < items.length) { const n = i++; await fn(items[n], n); } };
+    await Promise.all(Array.from({ length: Math.min(limite, items.length) }, trabajador));
+  }
+
   // ---------- Parches: la única forma de modificar un documento ----------
   // Un parche describe SOLO lo que el usuario ha cambiado; se aplica sobre la última versión
   // del servidor, así que los demás campos (y lo que haya cambiado el otro usuario) se respetan.
@@ -116,12 +145,7 @@
       onEstado(fn) { estado = fn; },
       async iniciar() { aviso(); },
       async leer(ruta) { return (await idb.get('docs', ruta)) || null; },
-      async listar(prefijo) {
-        const claves = (await idb.keys('docs')).filter(k => String(k).startsWith(prefijo));
-        const docs = [];
-        for (const k of claves) { const d = await idb.get('docs', k); if (d) docs.push(d); }
-        return docs;
-      },
+      listar: listarDocs,
       async parchear(ruta, p) {
         const actual = await idb.get('docs', ruta);
         if (parcheVacio(p) && actual) return actual;
@@ -146,22 +170,36 @@
     let token = null, caduca = 0, driveId = null;
     let enviando = false;
 
+    // Token con límite de tiempo (la Azure Function puede tardar en arrancar) y una sola petición
+    // aunque lo pidan varias descargas a la vez
+    let pidiendoToken = null;
     async function obtenerToken() {
       if (token && caduca - Date.now() > 5 * 60 * 1000) return token;
-      const r = await fetch(sp.tokenEndpoint);
-      if (!r.ok) throw new Error('Token HTTP ' + r.status);
-      const j = await r.json();
-      if (!j.access_token) throw new Error('Respuesta de token sin access_token');
-      token = j.access_token;
-      caduca = Date.now() + (Number(j.expires_in) || 3600) * 1000;
-      return token;
+      if (pidiendoToken) return pidiendoToken;
+      pidiendoToken = (async () => {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 15000);
+        try {
+          const r = await fetch(sp.tokenEndpoint, { signal: ctrl.signal });
+          if (!r.ok) throw new Error('Token HTTP ' + r.status);
+          const j = await r.json();
+          if (!j.access_token) throw new Error('Respuesta de token sin access_token');
+          token = j.access_token;
+          caduca = Date.now() + (Number(j.expires_in) || 3600) * 1000;
+          return token;
+        } catch (e) {
+          if (e.name === 'AbortError') throw new Error('el servidor del token no responde');
+          throw e;
+        } finally { clearTimeout(t); pidiendoToken = null; }
+      })();
+      return pidiendoToken;
     }
 
     async function graph(ruta, opciones) {
+      const tk = await obtenerToken();
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), (opciones && opciones.espera) || 20000);
       try {
-        const tk = await obtenerToken();
         const o = Object.assign({}, opciones || {}, { signal: ctrl.signal });
         o.headers = Object.assign({ Authorization: 'Bearer ' + tk }, (opciones && opciones.headers) || {});
         return await fetch(GRAPH + ruta, o);
@@ -282,6 +320,7 @@
     }
 
     // Cola de cambios pendientes, en orden
+    const rutasEnCola = async () => new Set(Array.from((await leerPrefijo('cola', '')).values()).map(c => c && c.ruta));
     async function encolar(cambio) { await idb.put('cola', claveCola(), cambio); enviarCola(); }
 
     async function enviarCola() {
@@ -317,24 +356,44 @@
     window.addEventListener('online', enviarCola);
     setInterval(enviarCola, 30000);
 
-    // Descarga solo los documentos que han cambiado (por eTag)
+    // Descarga solo los documentos que han cambiado (por eTag), varios a la vez.
+    // Devuelve las rutas presentes en el servidor y cuántos documentos se han actualizado.
+    const DESCARGAS_SIMULTANEAS = 6;
+    let sincronizando = null;
     async function sincronizarCarpeta(prefijo) {
-      const r = await graph(rutaHijos(prefijo) + '?$select=name,eTag,file&$top=999');
-      if (r.status === 404) return new Set();
-      if (!r.ok) throw new Error('Listado HTTP ' + r.status);
-      const items = ((await r.json()).value || []).filter(i => i.file && /\.json$/i.test(i.name));
+      let url = rutaHijos(prefijo) + '?$select=name,eTag,file&$top=999';
+      const items = [];
+      while (url) {
+        const r = await graph(url);
+        if (r.status === 404) return { presentes: new Set(), cambios: 0 };
+        if (!r.ok) throw new Error('Listado HTTP ' + r.status);
+        const j = await r.json();
+        items.push(...(j.value || []).filter(i => i.file && /\.json$/i.test(i.name)));
+        // Paginación de Graph (por si algún día hay más archivos de los que caben en una página)
+        url = j['@odata.nextLink'] ? j['@odata.nextLink'].replace(GRAPH, '') : null;
+      }
+      const etags = await leerPrefijo('meta', 'etag:' + (prefijo || ''));
       const presentes = new Set();
+      const pendientes = [];
       for (const it of items) {
         const ruta = (prefijo || '') + it.name;
         presentes.add(ruta);
-        if ((await idb.get('meta', 'etag:' + ruta)) !== it.eTag) {
-          const doc = await leerRemoto(ruta);
-          // Si el contenido cambió entre el listado y la lectura, el eTag no le corresponde:
-          // la siguiente escritura condicional fallará (412), releerá y se corregirá sola.
-          if (doc) { await idb.put('docs', ruta, doc); await guardarBase(ruta, doc, it.eTag); }
-        }
+        if (etags.get('etag:' + ruta) !== it.eTag) pendientes.push({ ruta, eTag: it.eTag });
       }
-      return presentes;
+      let cambios = 0;
+      await enParalelo(pendientes, DESCARGAS_SIMULTANEAS, async ({ ruta, eTag }) => {
+        const doc = await leerRemoto(ruta);
+        if (!doc) return;
+        // Si el contenido cambió entre el listado y la lectura, el eTag no le corresponde:
+        // la siguiente escritura condicional fallará (412), releerá y se corregirá sola.
+        await guardarBase(ruta, doc, eTag);
+        // Si el usuario ha cambiado este documento mientras se descargaba, se mantiene su copia local;
+        // al enviarse el cambio se guarda la versión combinada
+        if ((await rutasEnCola()).has(ruta)) return;
+        await idb.put('docs', ruta, doc);
+        cambios++;
+      });
+      return { presentes, cambios };
     }
 
     return {
@@ -342,33 +401,35 @@
       onEstado(fn) { estado = fn; },
       async iniciar() {
         estado({ tipo: 'info', texto: 'Conectando con SharePoint…' });
-        try { await prepararDrive(); await this.sincronizar(); }
-        catch (e) { estado({ tipo: 'aviso', texto: 'Sin conexión · mostrando la última copia' }); }
+        try { await prepararDrive(); return await this.sincronizar(); }
+        catch (e) { estado({ tipo: 'aviso', texto: 'Sin conexión · mostrando la última copia' }); return false; }
       },
-      async sincronizar() {
+      // Devuelve false si no se pudo sincronizar, o { cambios: n } con los documentos actualizados.
+      // Si ya hay una sincronización en marcha, se espera a esa en lugar de lanzar otra.
+      sincronizar() {
+        if (!sincronizando) sincronizando = this.sincronizarAhora().finally(() => { sincronizando = null; });
+        return sincronizando;
+      },
+      async sincronizarAhora() {
         if (await this.hayPendientes()) { await enviarCola(); if (await this.hayPendientes()) return false; }
         try {
           await prepararDrive();
-          await sincronizarCarpeta('');
-          const enServidor = await sincronizarCarpeta('empresas/');
-          // Quitar del móvil las empresas que el otro usuario eliminó
+          const [raiz, emp] = await Promise.all([sincronizarCarpeta(''), sincronizarCarpeta('empresas/')]);
+          let cambios = raiz.cambios + emp.cambios;
+          // Quitar del móvil las empresas que el otro usuario eliminó (salvo las creadas aquí y aún sin enviar)
+          const enCola = await rutasEnCola();
           for (const k of await idb.keys('docs')) {
-            if (String(k).startsWith('empresas/') && !enServidor.has(k)) { await idb.del('docs', k); await guardarBase(k, null, null); }
+            if (String(k).startsWith('empresas/') && !emp.presentes.has(k) && !enCola.has(k)) { await idb.del('docs', k); await guardarBase(k, null, null); cambios++; }
           }
           estado({ tipo: 'ok', texto: 'SharePoint: sincronizado' });
-          return true;
+          return { cambios };
         } catch (e) {
           estado({ tipo: 'aviso', texto: navigator.onLine ? 'SharePoint: ' + e.message : 'Sin conexión · mostrando la última copia' });
           return false;
         }
       },
       async leer(ruta) { return (await idb.get('docs', ruta)) || null; },
-      async listar(prefijo) {
-        const claves = (await idb.keys('docs')).filter(k => String(k).startsWith(prefijo));
-        const docs = [];
-        for (const k of claves) { const d = await idb.get('docs', k); if (d) docs.push(d); }
-        return docs;
-      },
+      listar: listarDocs,
       async parchear(ruta, p) {
         const actual = await idb.get('docs', ruta);
         if (parcheVacio(p) && actual) return actual;
