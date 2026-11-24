@@ -4,14 +4,15 @@
  * El vídeo y SharePoint no pasan por aquí. */
 'use strict';
 
-const CACHE = 'ams26-v23';
+const CACHE = 'ams26-v24';
 const APP = [
   './', 'index.html', 'styles.css', 'config.js', 'store.js', 'app.js',
   'presentations-slides-manifest.js', 'manifest.webmanifest', 'icon.svg', 'lizarte-logo.png',
   'icons/icon-192.png', 'icons/apple-touch-icon.png', 'vendor/xlsx.mini.min.js',
   'fonts/dm-sans-latin-400-normal.woff2', 'fonts/dm-sans-latin-500-normal.woff2',
   'fonts/dm-sans-latin-600-normal.woff2', 'fonts/dm-sans-latin-700-normal.woff2',
-  'vendor/docx.min.js', 'word-export.js'
+  'vendor/docx.min.js', 'word-export.js',
+  'vendor/html2canvas.min.js', 'vendor/jspdf.umd.min.js'
 ];
 
 self.addEventListener('install', e => {
