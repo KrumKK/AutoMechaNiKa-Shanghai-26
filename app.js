@@ -70,6 +70,7 @@
     filtro: 'todos',
     viaje: { vuelos: [], hoteles: [], usuarios: {} },
     empresas: [],
+    documentos: [],
     estado: { tipo: 'info', texto: '' }
   };
 
@@ -202,6 +203,7 @@
   async function recargar() {
     state.viaje = Object.assign({ vuelos: [], hoteles: [], usuarios: {} }, await store.leer(VIAJE) || {});
     state.empresas = await store.listar('empresas/');
+    state.documentos = await store.listar('documento-');
   }
 
   // Guardado de un documento: actualiza el estado con la versión resultante
@@ -209,7 +211,10 @@
     if (parche && parche.set && !Object.keys(parche.set).length) delete parche.set;
     const doc = await store.parchear(ruta, parche);
     if (ruta === VIAJE) state.viaje = Object.assign({ vuelos: [], hoteles: [], usuarios: {} }, doc);
-    else {
+    else if (ruta.startsWith('documento-')) {
+      const i = state.documentos.findIndex(d => rutaDocumento(d.id) === ruta);
+      if (i >= 0) state.documentos[i] = doc; else state.documentos.push(doc);
+    } else {
       const i = state.empresas.findIndex(e => rutaEmpresa(e.id) === ruta);
       if (i >= 0) state.empresas[i] = doc; else state.empresas.push(doc);
       invalidarIndices();
@@ -448,6 +453,8 @@
         <div class="sec-head"><h2>🏨 Hoteles</h2><button class="btn soft" data-nuevo="hotel">+ Añadir</button></div>
         ${hoteles.length ? hoteles.map(tarjetaHotel).join('') : '<p class="vacio">Todavía no hay hoteles.</p>'}
       </section>
+
+      ${documentosHTML()}
 
       ${resumenPlanHTML()}
 
@@ -1378,6 +1385,241 @@
     document.body.appendChild(v);
   }
 
+  // ═══════════ Documentos para firmar (documento-<id>.json en la carpeta de la app) ═══════════
+  // Cada documento trae sus bloques de texto y sus firmantes. Cada firma se guarda en su
+  // propio campo (firma_<clave>) para que dos móviles puedan firmar sin pisarse.
+  const rutaDocumento = id => 'documento-' + id + '.json';
+  const docPorId = id => state.documentos.find(d => d.id === id);
+  const firmaDe = (doc, k) => (doc && doc['firma_' + k]) || null;
+  const firmantesDe = doc => (doc && doc.firmantes) || [];
+  const firmasHechas = doc => firmantesDe(doc).filter(f => firmaDe(doc, f.k)).length;
+  const fechaDMA = iso => { const d = new Date(iso); return isNaN(d) ? '' : dos(d.getDate()) + '/' + dos(d.getMonth() + 1) + '/' + d.getFullYear(); };
+
+  function documentosHTML() {
+    const docs = [...state.documentos].filter(d => d.id).sort((a, b) => nat(a.titulo, b.titulo));
+    if (!docs.length) return '';
+    return `
+      <section>
+        <div class="sec-head"><h2>✍️ Documentos para firmar</h2></div>
+        ${docs.map(d => {
+          const n = firmasHechas(d), t = firmantesDe(d).length;
+          return `
+          <button class="card fila doc-fila" data-documento="${esc(d.id)}">
+            <span class="fila-body"><b>${esc(d.titulo)}</b>
+              <span class="muted">${firmantesDe(d).map(f => (firmaDe(d, f.k) ? '✅ ' : '⏳ ') + esc(f.corto || f.columna)).join(' · ')}${d.pdf ? ' · 📄 PDF guardado' : ''}</span></span>
+            ${n === t ? '<span class="badge verde">Firmado</span>' : `<span class="badge amarillo">${n} de ${t} firmas</span>`}
+            <span class="flecha-der">›</span>
+          </button>`;
+        }).join('')}
+      </section>`;
+  }
+
+  // El mismo HTML sirve para verlo en el móvil y para el PDF (pdf = true: sin botones)
+  function docHTML(doc, pdf) {
+    const cuerpo = (doc.bloques || []).map(x => {
+      if (x.tipo === 'titulo') return `<h1 class="df-h1">${esc(x.texto)}</h1>`;
+      if (x.tipo === 'dato') return `<p class="df-dato"><b>${esc(x.etiqueta)}:</b> ${esc(x.valor)}</p>`;
+      if (x.tipo === 'h2') return `<h2 class="df-h2">${esc(x.texto)}</h2>`;
+      if (x.tipo === 'p') return `<p class="df-p">${esc(x.texto)}</p>`;
+      if (x.tipo === 'tabla') return `
+        <table class="df-tabla">
+          <thead><tr>${(x.cab || []).map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+          <tbody>${(x.filas || []).map((f, i) => `<tr class="${x.totalUltima && i === x.filas.length - 1 ? 'df-total' : ''}">${f.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody>
+        </table>`;
+      return '';
+    }).join('');
+    const fs = firmantesDe(doc);
+    const celdaFirma = f => {
+      const s = firmaDe(doc, f.k);
+      if (s && s.png) return `<img class="df-firma" src="${esc(s.png)}" alt="Firma">${pdf ? '' : `<button class="df-rehacer" data-firmar="${esc(f.k)}">Repetir firma</button>`}`;
+      return pdf ? '' : `<button class="btn soft df-btn-firmar" data-firmar="${esc(f.k)}">✍️ Firmar</button>`;
+    };
+    return `
+      <div class="docfirma${pdf ? ' pdf' : ''}">
+        <img class="df-logo" src="lizarte-logo.png" alt="Lizarte">
+        ${cuerpo}
+        <h2 class="df-h2">${esc(doc.tituloFirmas || 'Firmas · 签字')}</h2>
+        <table class="df-tabla df-firmas">
+          <thead><tr><th></th>${fs.map(f => `<th>${esc(f.columna)}</th>`).join('')}</tr></thead>
+          <tbody>
+            <tr><td>Nombre / 姓名</td>${fs.map(f => `<td>${esc(f.nombre)}</td>`).join('')}</tr>
+            <tr><td>Fecha / 日期</td>${fs.map(f => { const s = firmaDe(doc, f.k); return `<td>${s ? esc(fechaDMA(s.fecha)) : ''}</td>`; }).join('')}</tr>
+            <tr class="df-fila-firma"><td>Firma / 签字</td>${fs.map(f => `<td>${celdaFirma(f)}</td>`).join('')}</tr>
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  function abrirDocumento(id) {
+    const doc = docPorId(id);
+    if (!doc) return;
+    const n = firmasHechas(doc), t = firmantesDe(doc).length;
+    const m = abrirModal(`
+      <div class="editor doc-visor">
+        <div class="editor-head"><h2>✍️ Documento</h2><button class="icon-btn" data-cerrar>✕</button></div>
+        <div class="doc-papel">${docHTML(doc)}</div>
+        <p class="muted doc-estado">${n === t ? '✅ Firmado por todos' : `⏳ Faltan ${t - n} de ${t} firmas`}${doc.pdf ? ' · 📄 PDF guardado el ' + esc(fechaDMA(doc.pdf.fecha)) : ''}</p>
+        <button class="btn primary big" data-pdf>${n === t ? '📄 Generar PDF firmado: guardar y enviar' : '📄 Generar PDF (faltan firmas)'}</button>
+      </div>`, 'doc');
+    m.addEventListener('click', ev => {
+      const f = ev.target.closest('[data-firmar]');
+      if (f) { abrirFirma(id, f.dataset.firmar); return; }
+      if (ev.target.closest('[data-pdf]')) generarPdfDocumento(id);
+    });
+  }
+
+  // Recorta la firma a lo dibujado y la reduce a un tamaño razonable para guardarla
+  function firmaPNG(cv) {
+    const w = cv.width, h = cv.height, datos = cv.getContext('2d').getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) {
+      if (datos[(y * w + x) * 4 + 3] > 10) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < 0) return null;
+    const mg = 14;
+    x0 = Math.max(0, x0 - mg); y0 = Math.max(0, y0 - mg); x1 = Math.min(w, x1 + mg); y1 = Math.min(h, y1 + mg);
+    const cw = x1 - x0, ch = y1 - y0, k = Math.min(1, 700 / cw, 280 / ch);
+    const o = document.createElement('canvas');
+    o.width = Math.max(1, Math.round(cw * k)); o.height = Math.max(1, Math.round(ch * k));
+    o.getContext('2d').drawImage(cv, x0, y0, cw, ch, 0, 0, o.width, o.height);
+    return o.toDataURL('image/png');
+  }
+
+  function abrirFirma(id, k) {
+    const doc = docPorId(id), f = firmantesDe(doc).find(x => x.k === k);
+    if (!doc || !f) return;
+    if (firmaDe(doc, k) && !confirm('Ya hay una firma de ' + (f.corto || f.columna) + '. ¿Quieres repetirla?')) return;
+    const m = abrirModal(`
+      <div class="editor firma-pad">
+        <div class="editor-head"><h2>✍️ ${esc(f.corto || f.columna)}</h2><button type="button" class="icon-btn" data-volver>✕</button></div>
+        <p class="muted">${esc(f.nombre)}</p>
+        <p class="firma-ayuda">Firma con el dedo dentro del recuadro · 请在框内用手指签名</p>
+        <div class="pad-marco"><canvas class="pad"></canvas><span class="pad-linea"></span></div>
+        <div class="pie">
+          <button type="button" class="btn" data-limpiar>Borrar · 清除</button>
+          <button type="button" class="btn primary" data-ok disabled>Guardar firma · 确认</button>
+        </div>
+      </div>`, 'firma');
+    const cv = m.querySelector('canvas.pad'), ctx = cv.getContext('2d'), ok = m.querySelector('[data-ok]');
+    let dibujando = false, ultimo = null;
+    const preparar = () => {
+      const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = ctx.fillStyle = '#1D2A5C';
+      ok.disabled = true;
+    };
+    requestAnimationFrame(preparar);
+    const pos = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    cv.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      try { cv.setPointerCapture(e.pointerId); } catch (er) { /* nada */ }
+      dibujando = true; ultimo = pos(e);
+      ctx.beginPath(); ctx.arc(ultimo.x, ultimo.y, 1.3, 0, Math.PI * 2); ctx.fill();
+      ok.disabled = false;
+    });
+    cv.addEventListener('pointermove', e => {
+      if (!dibujando) return;
+      e.preventDefault();
+      const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+      for (const ev of (evs.length ? evs : [e])) {
+        const p = pos(ev);
+        ctx.beginPath(); ctx.moveTo(ultimo.x, ultimo.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+        ultimo = p;
+      }
+    });
+    ['pointerup', 'pointercancel'].forEach(t => cv.addEventListener(t, () => { dibujando = false; }));
+    m.addEventListener('click', async ev => {
+      if (ev.target === m || ev.target.closest('[data-volver]')) { ev.stopImmediatePropagation(); abrirDocumento(id); return; }
+      if (ev.target.closest('[data-limpiar]')) { ctx.clearRect(0, 0, cv.width, cv.height); ok.disabled = true; return; }
+      if (ev.target.closest('[data-ok]')) {
+        const png = firmaPNG(cv);
+        if (!png) { toast('No hay firma'); return; }
+        ok.disabled = true;
+        await parchear(rutaDocumento(id), { set: { ['firma_' + k]: { png, fecha: new Date().toISOString(), por: state.user } } });
+        toast('Firma guardada');
+        abrirDocumento(id);
+      }
+    }, true);
+  }
+
+  async function generarPdfDocumento(id) {
+    const doc = docPorId(id);
+    if (!doc) return;
+    const n = firmasHechas(doc), t = firmantesDe(doc).length;
+    if (n < t && !confirm('Faltan ' + (t - n) + ' firmas. ¿Generar el PDF igualmente?')) return;
+    toast('Preparando el PDF…');
+    try {
+      await cargarScript('vendor/html2canvas.min.js', () => !!window.html2canvas);
+      await cargarScript('vendor/jspdf.umd.min.js', () => !!(window.jspdf && window.jspdf.jsPDF));
+    } catch (e) { toast(e.message); return; }
+    const caja = document.createElement('div');
+    caja.className = 'pdf-caja';
+    caja.innerHTML = docHTML(doc, true);
+    document.body.appendChild(caja);
+    try {
+      await Promise.all([...caja.querySelectorAll('img')].map(img => img.complete ? null : new Promise(r => { img.onload = img.onerror = r; })));
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      const lienzo = await window.html2canvas(caja.firstElementChild, { scale: 2, backgroundColor: '#ffffff', logging: false });
+      const pdf = new window.jspdf.jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
+      let w = 210, h = lienzo.height * w / lienzo.width;
+      if (h > 297) { h = 297; w = lienzo.width * h / lienzo.height; }
+      pdf.addImage(lienzo.toDataURL('image/jpeg', 0.92), 'JPEG', (210 - w) / 2, 0, w, h);
+      pdf.setProperties({ title: doc.titulo || '', author: 'Lizarte, S.A.U.' });
+      const blob = pdf.output('blob');
+      const nombre = (doc.archivo || doc.titulo || 'Documento') + (n === t ? ' (firmado)' : ' (sin terminar)') + '.pdf';
+      caja.remove();
+      resultadoPdf(id, blob, nombre, n === t);
+    } catch (e) {
+      caja.remove();
+      toast('No se pudo generar el PDF: ' + (e.message || e));
+    }
+  }
+
+  async function resultadoPdf(id, blob, nombre, completo) {
+    const ruta = 'documentos/' + nombre;
+    let enlace = null, error = null;
+    if (store.modo === 'sharepoint') {
+      toast('Guardando el PDF en OneDrive…');
+      try { enlace = await store.guardarArchivo(ruta, blob); }
+      catch (e) {
+        error = e.message || 'error desconocido';
+        try { await store.subirFoto(ruta, blob); } catch (e2) { /* sigue en la cola */ }
+      }
+      await parchear(rutaDocumento(id), { set: { pdf: { ruta, fecha: new Date().toISOString(), url: enlace || '', completo, por: state.user } } });
+    }
+    const archivo = new File([blob], nombre, { type: 'application/pdf' });
+    const puedeCompartir = (() => { try { return !!(navigator.canShare && navigator.canShare({ files: [archivo] })); } catch (e) { return false; } })();
+    const estado = store.modo !== 'sharepoint'
+      ? '<p class="nota-info">PDF generado. Los datos están solo en este dispositivo: descárgalo o envíalo.</p>'
+      : (error
+        ? `<p class="aviso-err">⚠️ Sin conexión con OneDrive (${esc(error)}). El PDF queda en cola y se guardará solo al volver la cobertura.</p>`
+        : '<p class="nota-ok">✅ Guardado en OneDrive, en la carpeta «documentos» de la app.</p>');
+    const m = abrirModal(`
+      <div class="menu">
+        <div class="editor-head"><h2>📄 PDF ${completo ? 'firmado' : 'sin terminar'}</h2><button class="icon-btn" data-cerrar>✕</button></div>
+        <p class="muted">${esc(nombre)}</p>
+        ${estado}
+        ${puedeCompartir ? '<button class="menu-item" data-p="compartir">📤 Enviar (WeChat, correo…)</button>' : ''}
+        ${enlace ? `<a class="menu-item" href="${esc(enlace)}" target="_blank" rel="noopener">📂 Abrir en OneDrive</a>` : ''}
+        <button class="menu-item" data-p="descargar">⬇️ Descargar en este móvil</button>
+        <button class="menu-item" data-p="volver">↩️ Volver al documento</button>
+      </div>`);
+    m.addEventListener('click', async ev => {
+      const b = ev.target.closest('[data-p]');
+      if (!b) return;
+      if (b.dataset.p === 'compartir') {
+        try { await navigator.share({ files: [archivo], title: nombre }); } catch (e) { /* cancelado */ }
+      } else if (b.dataset.p === 'descargar') {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = nombre;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } else if (b.dataset.p === 'volver') abrirDocumento(id);
+    });
+  }
+
   // ═══════════ Menú ═══════════
   function abrirMenu() {
     const m = abrirModal(`
@@ -1436,6 +1678,8 @@
     if (cp) { copiarTexto(cp.dataset.copiar, cp.dataset.msg); return; }
     const bv = e.target.closest('[data-visita]');
     if (bv) { toggleVisita(bv.dataset.visita); return; }
+    const bd = e.target.closest('[data-documento]');
+    if (bd) { abrirDocumento(bd.dataset.documento); return; }
     const t = e.target.closest('[data-tab],[data-set],[data-nuevo],[data-editar],[data-plan],[data-ficha],[data-visitado],[data-present],[data-accion]');
     if (!t) return;
     const d = t.dataset;
