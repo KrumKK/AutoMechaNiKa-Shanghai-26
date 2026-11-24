@@ -136,6 +136,18 @@
   let contador = 0;
   const claveCola = () => String(Date.now()).padStart(15, '0') + '-' + String(contador++).padStart(4, '0');
 
+  // ---------- Clasificación de errores de envío ----------
+  // Pasajeros (se reintentan sin fin): sin red, tiempo agotado, token, 401/403 (permisos o token:
+  // afectan a todo, no a un cambio concreto), 408, 429 (exceso de peticiones) y 5xx.
+  // Permanentes (el cambio se aparta para no bloquear la cola): el resto de 4xx, la ficha borrada
+  // por el otro usuario y el conflicto que se repite.
+  const errorHttp = (accion, status) => Object.assign(new Error(accion + ' HTTP ' + status), { status });
+  const errorPermanente = mensaje => Object.assign(new Error(mensaje), { permanente: true });
+  const esPermanente = e => !!(e && (e.permanente ||
+    (e.status >= 400 && e.status < 500 && ![401, 403, 408, 429].includes(e.status))));
+  // Un parche crea el documento si es viaje.json o si trae el id (fichas nuevas e importación)
+  const esCreacion = (ruta, p) => ruta === 'viaje.json' || !!(p && p.set && p.set.id);
+
   // ---------- Modo móvil ----------
   function StoreMovil() {
     let estado = () => {};
@@ -159,7 +171,10 @@
       async borrarFoto(ruta) { await idb.del('fotos', ruta); },
       async sincronizar() { return false; },
       async guardarArchivo() { return null; },
-      hayPendientes: async () => false
+      hayPendientes: async () => false,
+      estadoCola: async () => ({ pendientes: 0, desde: null, error: null, apartados: [] }),
+      async reintentarApartado() {},
+      async descartarApartado() {}
     };
   }
 
@@ -236,7 +251,7 @@
     async function leerRemoto(ruta) {
       const r = await graph(rutaArchivo(ruta) + ':/content');
       if (r.status === 404) return null;
-      if (!r.ok) throw new Error('Lectura HTTP ' + r.status);
+      if (!r.ok) throw errorHttp('Lectura', r.status);
       return r.json();
     }
 
@@ -244,7 +259,7 @@
     async function leerRemotoConEtag(ruta) {
       const m = await graph(rutaArchivo(ruta) + '?$select=eTag');
       if (m.status === 404) return { doc: null, eTag: null };
-      if (!m.ok) throw new Error('Lectura HTTP ' + m.status);
+      if (!m.ok) throw errorHttp('Lectura', m.status);
       const { eTag } = await m.json();
       const doc = await leerRemoto(ruta);
       return { doc, eTag: doc ? eTag : null };
@@ -267,12 +282,15 @@
       let r = await enviar();
       if (r.status === 400 && headers['If-Match']) {
         // Salvaguarda: si el servidor no acepta el eTag como condición, se sigue sin ella (comportamiento anterior)
-        console.warn('If-Match rechazado (400); se continúa sin escritura condicional');
-        ifMatchAdmitido = false;
         delete headers['If-Match'];
         r = await enviar();
+        // Solo se desactiva si sin la condición funciona: si vuelve a fallar, el 400 era por otra causa
+        if (r.ok) {
+          console.warn('If-Match rechazado (400); se continúa sin escritura condicional');
+          ifMatchAdmitido = false;
+        }
       }
-      if (!r.ok) { const err = new Error('Escritura HTTP ' + r.status); err.status = r.status; throw err; }
+      if (!r.ok) throw errorHttp('Escritura', r.status);
       return r.json().catch(() => null);
     }
 
@@ -284,6 +302,11 @@
       let releer = !eTag || base === undefined;
       for (let intento = 0; intento < 5; intento++) {
         if (releer) ({ doc: base, eTag } = await leerRemotoConEtag(ruta));
+        // Si el archivo ya no existe, solo se crea cuando el cambio es una creación; si no, se
+        // recrearía una ficha "fantasma" con solo el campo editado (p. ej. la borró el otro usuario)
+        if (!base && !esCreacion(ruta, parche)) {
+          throw errorPermanente('la ficha ya no existe en SharePoint (la ha eliminado otro usuario o no llegó a crearse)');
+        }
         const nuevo = aplicarParche(base, parche);
         if (base && mismoContenido(base, nuevo)) {
           // El servidor ya tiene ese contenido: no se escribe
@@ -301,7 +324,7 @@
           throw e;
         }
       }
-      throw new Error('conflicto de versiones repetido en ' + ruta);
+      throw errorPermanente('conflicto de versiones repetido (el archivo cambia continuamente)');
     }
 
     async function guardarBase(ruta, doc, eTag) {
@@ -316,7 +339,7 @@
 
     async function borrarRemoto(ruta) {
       const r = await graph(rutaArchivo(ruta), { method: 'DELETE' });
-      if (!r.ok && r.status !== 404) throw new Error('Borrado HTTP ' + r.status);
+      if (!r.ok && r.status !== 404) throw errorHttp('Borrado', r.status);
     }
 
     // Cola de cambios pendientes, en orden
@@ -327,30 +350,51 @@
       if (enviando) return;
       enviando = true;
       try {
-        const claves = (await idb.keys('cola')).sort();
-        if (!claves.length) { estado({ tipo: 'ok', texto: 'SharePoint: sincronizado' }); return; }
-        estado({ tipo: 'info', texto: 'Guardando en SharePoint…' });
-        await prepararDrive();
-        for (const k of claves) {
-          const c = await idb.get('cola', k);
-          if (c) {
-            if (c.tipo === 'parche') {
-              // Solo nuestro cambio, sobre la última versión del servidor: no pisamos lo del otro usuario
-              await enviarParche(c.ruta, c.parche);
-            } else if (c.tipo === 'borrar') {
-              await borrarRemoto(c.ruta);
-              await guardarBase(c.ruta, null, null);
-            } else if (c.tipo === 'foto') {
-              const blob = await idb.get('fotos', c.ruta);
-              if (blob) await escribirRemoto(c.ruta, blob, blob.type || 'image/jpeg');
+        // Se repite mientras entren cambios nuevos durante el envío (si no, esperarían al siguiente ciclo)
+        for (let claves = (await idb.keys('cola')).sort(), vuelta = 0; claves.length; claves = (await idb.keys('cola')).sort(), vuelta++) {
+          if (vuelta === 0) { estado({ tipo: 'info', texto: 'Guardando en SharePoint…' }); await prepararDrive(); }
+          for (const k of claves) {
+            const c = await idb.get('cola', k);
+            try {
+              if (c) await enviarCambio(c);
+            } catch (e) {
+              // Un fallo pasajero detiene la cola (se reintenta entera, en orden). Uno permanente
+              // aparta solo ese cambio y la cola sigue: no deja atascados los demás.
+              if (!esPermanente(e)) throw e;
+              await apartar(k, c, e);
+              continue;
             }
+            await idb.del('cola', k);
           }
-          await idb.del('cola', k);
         }
+        ultimoError = null;
         estado({ tipo: 'ok', texto: 'SharePoint: sincronizado' });
       } catch (e) {
+        ultimoError = { mensaje: e.message, fecha: Date.now() };
         estado(navigator.onLine ? { tipo: 'aviso', texto: 'SharePoint: ' + e.message + ' · reintentando' } : { tipo: 'aviso', texto: 'Sin conexión · se enviará al volver la cobertura' });
       } finally { enviando = false; }
+    }
+
+    async function enviarCambio(c) {
+      if (c.tipo === 'parche') {
+        // Solo nuestro cambio, sobre la última versión del servidor: no pisamos lo del otro usuario
+        await enviarParche(c.ruta, c.parche);
+      } else if (c.tipo === 'borrar') {
+        await borrarRemoto(c.ruta);
+        await guardarBase(c.ruta, null, null);
+      } else if (c.tipo === 'foto') {
+        const blob = await idb.get('fotos', c.ruta);
+        if (blob) await escribirRemoto(c.ruta, blob, blob.type || 'image/jpeg');
+      }
+    }
+
+    // Cambios apartados: se guardan en 'meta' (no requiere cambiar la versión de la base de datos)
+    // hasta que el usuario decida reintentarlos o descartarlos. Nunca se borran solos.
+    let ultimoError = null;
+    async function apartar(clave, cambio, e) {
+      console.warn('Cambio apartado:', cambio && cambio.ruta, e.message);
+      await idb.put('meta', 'apartado:' + clave, { clave, ruta: cambio && cambio.ruta, cambio, motivo: e.message, fecha: new Date().toISOString() });
+      await idb.del('cola', clave);
     }
 
     window.addEventListener('online', enviarCola);
@@ -411,7 +455,9 @@
         return sincronizando;
       },
       async sincronizarAhora() {
-        if (await this.hayPendientes()) { await enviarCola(); if (await this.hayPendientes()) return false; }
+        // Primero se intenta enviar lo pendiente; aunque quede algo sin enviar se descarga lo del
+        // otro usuario (sincronizarCarpeta no sobrescribe los documentos con cambios en cola)
+        if (await this.hayPendientes()) await enviarCola();
         try {
           await prepararDrive();
           const [raiz, emp] = await Promise.all([sincronizarCarpeta(''), sincronizarCarpeta('empresas/')]);
@@ -460,7 +506,35 @@
         const info = await escribirRemoto(ruta, blob, blob.type || 'application/octet-stream');
         return info && info.webUrl;
       },
-      hayPendientes: async () => (await idb.keys('cola')).length > 0
+      hayPendientes: async () => (await idb.keys('cola')).length > 0,
+
+      // Estado de la cola para avisar al usuario: pendientes, desde cuándo, último error y apartados
+      async estadoCola() {
+        const claves = (await idb.keys('cola')).map(String).sort();
+        const apartados = Array.from((await leerPrefijo('meta', 'apartado:')).values()).filter(Boolean)
+          .sort((a, b) => String(a.clave).localeCompare(String(b.clave)));
+        return { pendientes: claves.length, desde: claves.length ? Number(claves[0].split('-')[0]) : null, error: ultimoError, apartados };
+      },
+      // Vuelve a poner un cambio apartado al final de la cola
+      async reintentarApartado(clave) {
+        const a = await idb.get('meta', 'apartado:' + clave);
+        if (!a) return;
+        await idb.put('cola', claveCola(), a.cambio);
+        await idb.del('meta', 'apartado:' + clave);
+        await enviarCola();
+      },
+      // Descarta un cambio apartado y vuelve a la versión del servidor
+      async descartarApartado(clave) {
+        const a = await idb.get('meta', 'apartado:' + clave);
+        if (!a) return;
+        await idb.del('meta', 'apartado:' + clave);
+        if (a.cambio && a.cambio.tipo === 'parche' && !(await rutasEnCola()).has(a.ruta)) {
+          const base = await idb.get('meta', 'base:' + a.ruta);
+          if (base) await idb.put('docs', a.ruta, base);
+          else await idb.del('meta', 'etag:' + a.ruta); // sin copia del servidor: se descargará de nuevo
+        }
+        await this.sincronizar();
+      }
     };
   }
 

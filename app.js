@@ -149,7 +149,46 @@
     state.estado = s;
     const el = document.getElementById('chip-estado');
     if (el) { el.className = 'chip estado ' + s.tipo; el.textContent = s.texto; }
+    pintarAvisoCola();
   });
+
+  // Aviso de cambios que no llegan a SharePoint: los apartados (fallo permanente, el usuario decide)
+  // y los pendientes que llevan más de 10 minutos fallando con conexión
+  const AVISO_PENDIENTES_MS = 10 * 60 * 1000;
+  function describirCambio(a) {
+    const ruta = a.ruta || '';
+    let que;
+    if (ruta === VIAJE) que = 'Datos del viaje';
+    else if (ruta.startsWith('fotos/')) que = 'Foto de ' + ((empresaPorId(ruta.split('/')[1]) || {}).nombre || 'una ficha');
+    else if (ruta.startsWith('empresas/')) {
+      const id = ruta.slice(9).replace(/\.json$/, '');
+      que = (empresaPorId(id) || {}).nombre || (a.cambio && a.cambio.parche && a.cambio.parche.set && a.cambio.parche.set.nombre) || 'Ficha ' + id;
+    } else que = ruta;
+    const p = (a.cambio && a.cambio.parche) || {};
+    const campos = [...Object.keys(p.set || {}), ...Object.keys(p.bloque || {}).map(k => k === 'texto' ? 'notas' : k),
+      ...(p.fotos ? ['fotos'] : []), ...(p.listas || []).map(l => l.lista)];
+    if (a.cambio && a.cambio.tipo === 'borrar') campos.push('eliminar');
+    return que + (campos.length ? ' (' + [...new Set(campos)].join(', ') + ')' : '');
+  }
+  async function pintarAvisoCola() {
+    const el = document.getElementById('aviso-cola');
+    if (!el || !state.user) return;
+    let c;
+    try { c = await store.estadoCola(); } catch (e) { console.warn('Estado de la cola no disponible:', e); return; }
+    if (c.apartados.length) {
+      el.innerHTML = `<div class="aviso-cola error">
+        <b>${c.apartados.length === 1 ? 'Hay 1 cambio que no se ha podido guardar' : 'Hay ' + c.apartados.length + ' cambios que no se han podido guardar'} en SharePoint</b>
+        <span>Siguen en este móvil. Puedes reintentarlo o descartarlo (se recupera lo que hay en SharePoint).</span>
+        ${c.apartados.map(a => `<div class="ac-item"><span><b>${esc(describirCambio(a))}</b><br><span class="muted small">${esc(a.motivo)}</span></span>
+          <button class="btn soft" data-apartado-reintentar="${esc(a.clave)}">Reintentar</button>
+          <button class="btn soft" data-apartado-descartar="${esc(a.clave)}">Descartar</button></div>`).join('')}
+      </div>`;
+    } else if (c.pendientes && c.error && navigator.onLine && Date.now() - c.desde > AVISO_PENDIENTES_MS) {
+      const min = Math.round((Date.now() - c.desde) / 60000);
+      el.innerHTML = `<div class="aviso-cola"><b>${c.pendientes === 1 ? '1 cambio' : c.pendientes + ' cambios'} sin enviar a SharePoint desde hace ${min} min</b>
+        <span>${esc(c.error.mensaje)}. Se sigue reintentando; los cambios están guardados en este móvil.</span></div>`;
+    } else el.innerHTML = '';
+  }
 
   function chipConexion() {
     const el = document.getElementById('chip-online');
@@ -298,8 +337,10 @@
         <span id="chip-online" class="chip"></span>
         <span id="chip-estado" class="chip estado ${esc(state.estado.tipo)}">${esc(state.estado.texto)}</span>
       </div>
+      <div id="aviso-cola"></div>
       <main>${(vistas[state.tab] || vistaGeneral)()}</main>`;
     chipConexion();
+    pintarAvisoCola();
     window.scrollTo(0, y);
   }
 
@@ -1371,6 +1412,24 @@
     if (!state.user) {
       const b = e.target.closest('[data-login]');
       if (b) { loginUser = b.dataset.login; ss.set('ams26:sesion', loginUser); entrar(loginUser); }
+      return;
+    }
+    const ar = e.target.closest('[data-apartado-reintentar]');
+    if (ar) {
+      ar.disabled = true;
+      await store.reintentarApartado(ar.dataset.apartadoReintentar);
+      const quedan = (await store.estadoCola()).apartados.some(a => a.clave === ar.dataset.apartadoReintentar);
+      await pintarAvisoCola();
+      toast(quedan ? 'Sigue sin poder guardarse' : 'Cambio enviado de nuevo');
+      return;
+    }
+    const ad = e.target.closest('[data-apartado-descartar]');
+    if (ad) {
+      if (!confirm('¿Descartar este cambio? No se guardará en SharePoint y la ficha volverá a lo que hay en el servidor.')) return;
+      await store.descartarApartado(ad.dataset.apartadoDescartar);
+      await recargar();
+      pintar();
+      toast('Cambio descartado');
       return;
     }
     const cp = e.target.closest('[data-copiar]');

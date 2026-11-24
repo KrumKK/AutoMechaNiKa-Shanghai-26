@@ -471,3 +471,9 @@ form.editor .aviso-fab { font-size: 14px; }
 
 /* v1.16: gran zona del viaje */
 .zona-tag { background: #EAF2FB; color: #2D5B78; border-radius: 6px; padding: 0 6px; font-weight: 700; }
+
+/* Aviso de cambios que no llegan a SharePoint */
+.aviso-cola { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; padding: 10px 12px; border-radius: 10px; background: #FFF6D9; color: #6E5410; font-size: 13.5px; line-height: 1.45; }
+.aviso-cola.error { background: #FDECEC; border: 1px solid #F2B8B8; color: #8A2A2A; }
+.aviso-cola .ac-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 6px; border-top: 1px solid rgba(0, 0, 0, .08); }
+.aviso-cola .ac-item > span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }

@@ -32,6 +32,8 @@ Al guardar, la app envía un **parche** con solo los campos que el usuario ha ca
 
 Al abrir la app, si el móvil ya tiene copia de los datos se muestra al momento y la sincronización con SharePoint se hace en segundo plano (solo descarga las fichas cuyo eTag ha cambiado, hasta 6 a la vez). Los documentos con cambios pendientes de enviar no se sobrescriben durante la sincronización.
 
+Si un envío falla por un problema pasajero (sin red, token, permisos 401/403, 429 o errores 5xx), el cambio sigue en la cola y se reintenta. Si falla de forma permanente (otro 4xx, la ficha ya no existe porque la eliminó el otro usuario, o un conflicto de versión que se repite), ese cambio se aparta para no bloquear los demás y la app muestra un aviso con «Reintentar» y «Descartar». Un cambio sobre una ficha eliminada no la vuelve a crear.
+
 **Escrituras fuera de la app:** cualquier script que escriba directamente en esta carpeta debe seguir la misma regla (leer, cambiar solo sus campos y escribir con `If-Match`). Si reescribe archivos completos, deshará cambios hechos desde la app.
 
 ## Para activarlo
