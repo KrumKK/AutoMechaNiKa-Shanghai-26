@@ -1,0 +1,10 @@
+{
+ "id": "f-02-ejemplo",
+ "tipo": "feria",
+ "nombre": "OTRA FERIA LTD",
+ "pabellon": "2.1",
+ "stand": "B02",
+ "categoria": "secundario",
+ "visitado": true,
+ "usuarios": {}
+}

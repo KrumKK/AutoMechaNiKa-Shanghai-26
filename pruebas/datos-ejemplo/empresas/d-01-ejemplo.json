@@ -1,0 +1,12 @@
+{
+ "id": "d-01-ejemplo",
+ "tipo": "desguace",
+ "nombre": "Desguace Ejemplo",
+ "ciudad": "Shenzhen",
+ "prep": {
+  "numero": 1,
+  "bases": "Ejemplo",
+  "propiedadCorta": "Privado"
+ },
+ "usuarios": {}
+}

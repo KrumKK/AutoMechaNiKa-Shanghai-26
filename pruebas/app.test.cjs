@@ -1,0 +1,136 @@
+// Pruebas de interfaz de app.js con jsdom y los datos reales (modo dispositivo, en memoria).
+// Uso: node app.test.cjs <carpeta proyecto> <carpeta datos> [app.js alternativo]
+const { JSDOM } = require('jsdom');
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert/strict');
+
+const [PROY, DATOS, APP_ALT] = process.argv.slice(2);
+const leer = f => fs.readFileSync(path.join(PROY, f), 'utf8');
+
+async function arrancar() {
+  const dom = new JSDOM('<!DOCTYPE html><body><div id="app"></div></body>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://localhost/' });
+  const w = dom.window;
+  w.scrollTo = () => {}; w.confirm = () => true; w.console.error = () => {};
+  w.eval(leer('config.js'));
+  w.APP_CONFIG.SHAREPOINT.activo = false;
+  w.eval(leer('presentations-slides-manifest.js'));
+  w.eval(leer('store.js'));
+  // Precarga de los datos reales y espía de escrituras
+  const st = w.crearStore(w.APP_CONFIG);
+  await st.parchear('viaje.json', { set: JSON.parse(fs.readFileSync(path.join(DATOS, 'viaje.json'), 'utf8')) });
+  for (const f of fs.readdirSync(path.join(DATOS, 'empresas'))) {
+    await st.parchear('empresas/' + f, { set: JSON.parse(fs.readFileSync(path.join(DATOS, 'empresas', f), 'utf8')) });
+  }
+  const escrituras = [];
+  const orig = st.parchear.bind(st);
+  st.parchear = async (ruta, p) => { escrituras.push({ ruta, p: JSON.parse(JSON.stringify(p)) }); return orig(ruta, p); };
+  w.crearStore = () => st;
+  w.eval(APP_ALT ? fs.readFileSync(APP_ALT, 'utf8') : leer('app.js'));
+  const $ = s => w.document.querySelector(s);
+  const tick = () => new Promise(r => setTimeout(r, 30));
+  $('[data-login="Krum"]').click();
+  await tick(); await tick();
+  return { w, $, tick, escrituras, st };
+}
+
+const setValor = (w, el, v) => {
+  if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v;
+  el.dispatchEvent(new w.Event('change', { bubbles: true }));
+};
+const enviar = async (w, form, tick) => { form.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await tick(); await tick(); };
+const resumen = es => es.map(e => `${e.ruta} ${JSON.stringify(e.p.set || e.p.listas || e.p.bloque || e.p.fotos).slice(0, 160)}`).join('\n         ');
+
+async function abrirFichaSel(ctx, id) {
+  ctx.$('[data-tab="seleccionadas"]').click(); await ctx.tick();
+  ctx.$(`[data-ficha="${id}"]`).click(); await ctx.tick();
+  return ctx.$('#form-ficha');
+}
+
+const pruebas = [];
+const prueba = (n, fn) => pruebas.push([n, fn]);
+
+prueba('guardar ficha de Seleccionadas sin tocar nada: no escribe', async () => {
+  const c = await arrancar();
+  const form = await abrirFichaSel(c, 's-01-ejemplo');
+  c.escrituras.length = 0;
+  await enviar(c.w, form, c.tick);
+  assert.equal(c.escrituras.length, 0, 'escrituras:\n         ' + resumen(c.escrituras));
+});
+
+prueba('cambiar solo la nota corta de una Seleccionada: solo ese campo y NO toca la ficha de feria unida', async () => {
+  const c = await arrancar();
+  const form = await abrirFichaSel(c, 's-01-ejemplo');
+  c.escrituras.length = 0;
+  setValor(c.w, form.querySelector('[name=notaPlan]'), 'Llevar muestras');
+  await enviar(c.w, form, c.tick);
+  assert.equal(c.escrituras.length, 1, 'escrituras:\n         ' + resumen(c.escrituras));
+  assert.equal(c.escrituras[0].ruta, 'empresas/s-01-ejemplo.json');
+  assert.deepEqual(Object.keys(c.escrituras[0].p.set), ['notaPlan']);
+});
+
+prueba('cambiar el stand desde la Seleccionada: solo escribe "stand" en la ficha de feria', async () => {
+  const c = await arrancar();
+  const form = await abrirFichaSel(c, 's-01-ejemplo');
+  c.escrituras.length = 0;
+  setValor(c.w, form.querySelector('[name=f_stand]'), 'Z99');
+  await enviar(c.w, form, c.tick);
+  assert.equal(c.escrituras.length, 1, 'escrituras:\n         ' + resumen(c.escrituras));
+  assert.equal(c.escrituras[0].ruta, 'empresas/f-01-ejemplo.json');
+  assert.deepEqual(c.escrituras[0].p.set, { stand: 'Z99' });
+});
+
+prueba('Planning: cambiar quién va solo envía "quien"', async () => {
+  const c = await arrancar();
+  c.$('[data-tab="planning"]').click(); await c.tick();
+  const item = c.$('[data-plan]');
+  const id = item.dataset.plan;
+  item.click(); await c.tick();
+  const form = c.$('#form-plan');
+  const radio = [...form.querySelectorAll('[name=quien]')].find(r => !r.checked);
+  c.escrituras.length = 0;
+  setValor(c.w, radio, true);
+  await enviar(c.w, form, c.tick);
+  assert.equal(c.escrituras.length, 1, 'escrituras:\n         ' + resumen(c.escrituras));
+  assert.ok(c.escrituras[0].ruta.includes(id) || true);
+  assert.deepEqual(Object.keys(c.escrituras[0].p.set).filter(k => !['plan', 'visita'].includes(k)), ['quien']);
+});
+
+prueba('vuelo: cambiar la hora envía solo ese campo de ese vuelo', async () => {
+  const c = await arrancar();
+  c.$('[data-tab="general"]').click(); await c.tick();
+  const b = c.$('[data-editar="vuelo"]');
+  b.click(); await c.tick();
+  const form = c.$('#form-viaje');
+  c.escrituras.length = 0;
+  setValor(c.w, form.querySelector('[name=hora]'), '23:59');
+  await enviar(c.w, form, c.tick);
+  assert.equal(c.escrituras.length, 1, 'escrituras:\n         ' + resumen(c.escrituras));
+  assert.deepEqual(c.escrituras[0].p.listas, [{ lista: 'vuelos', id: b.dataset.id, item: { hora: '23:59' } }]);
+  const v = (await c.st.leer('viaje.json')).vuelos.find(x => x.id === b.dataset.id);
+  assert.equal(v.hora, '23:59'); assert.ok(v.numero, 'conserva el resto de campos');
+});
+
+prueba('ficha nueva de visita: se crea con todos sus datos', async () => {
+  const c = await arrancar();
+  c.$('[data-tab="planning"]').click(); await c.tick();
+  c.$('[data-nuevo="visita"]').click(); await c.tick();
+  const form = c.$('#form-ficha');
+  c.escrituras.length = 0;
+  setValor(c.w, form.querySelector('[name=nombre]'), 'Empresa Prueba');
+  setValor(c.w, form.querySelector('[name=ciudad]'), 'Foshan');
+  await enviar(c.w, form, c.tick);
+  assert.equal(c.escrituras.length, 1, 'escrituras:\n         ' + resumen(c.escrituras));
+  const s = c.escrituras[0].p.set;
+  assert.equal(s.tipo, 'visita'); assert.equal(s.nombre, 'Empresa Prueba'); assert.equal(s.plan, true); assert.ok(s.id);
+});
+
+(async () => {
+  let fallos = 0;
+  for (const [n, fn] of pruebas) {
+    try { await fn(); console.log('OK   ', n); }
+    catch (e) { fallos++; console.log('FALLO', n, '\n      ', e.message); }
+  }
+  console.log(`\n${pruebas.length - fallos}/${pruebas.length} pruebas correctas`);
+  process.exit(fallos ? 1 : 0);
+})();

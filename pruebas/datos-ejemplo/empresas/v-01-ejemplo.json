@@ -1,0 +1,13 @@
+{
+ "id": "v-01-ejemplo",
+ "tipo": "visita",
+ "nombre": "Visita Ejemplo",
+ "ciudad": "Cantón",
+ "plan": true,
+ "visita": true,
+ "fecha": "2026-12-08",
+ "hora": "15:00",
+ "quien": "Krum",
+ "confirmacion": "pendiente",
+ "usuarios": {}
+}

@@ -1,0 +1,35 @@
+{
+ "vuelos": [
+  {
+   "id": "v1",
+   "numero": "XX100",
+   "aerolinea": "Aerolínea Ejemplo",
+   "fecha": "2026-11-30",
+   "hora": "12:00",
+   "origen": "Madrid",
+   "codOrigen": "MAD",
+   "destino": "Shanghái",
+   "codDestino": "PVG",
+   "llegadaFecha": "2026-12-01",
+   "llegadaHora": "07:00",
+   "antelacion": 3
+  }
+ ],
+ "hoteles": [
+  {
+   "id": "h1",
+   "nombre": "Hotel Ejemplo",
+   "ciudad": "Shanghái",
+   "entrada": "2026-12-01",
+   "salida": "2026-12-05",
+   "direccion": "1 Example Road",
+   "direccionZh": "示例路1号"
+  }
+ ],
+ "usuarios": {},
+ "planTrasFeria": {
+  "nota": "",
+  "dias": []
+ },
+ "notaDesguaces": {}
+}

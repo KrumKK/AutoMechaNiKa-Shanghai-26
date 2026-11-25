@@ -1,0 +1,13 @@
+{
+ "id": "f-01-ejemplo",
+ "tipo": "feria",
+ "nombre": "EJEMPLO FERIA CO LTD",
+ "unidaA": "s-01-ejemplo",
+ "pabellon": "1.1",
+ "stand": "A01",
+ "categoria": "principal",
+ "visitado": false,
+ "ciudad": "Ningbo",
+ "pais": "China",
+ "usuarios": {}
+}

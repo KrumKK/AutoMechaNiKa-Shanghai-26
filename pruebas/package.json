@@ -1,0 +1,11 @@
+{
+  "name": "ams26-pruebas",
+  "private": true,
+  "description": "Pruebas de store.js y app.js (Node + jsdom) con datos de ejemplo. Ejecutar desde esta carpeta: npm install && npm test",
+  "scripts": {
+    "test": "node store.test.mjs ../store.js && node app.test.cjs .. datos-ejemplo && node arranque.test.cjs .. datos-ejemplo && node aviso.test.cjs .. datos-ejemplo"
+  },
+  "devDependencies": {
+    "jsdom": "^24.1.3"
+  }
+}
