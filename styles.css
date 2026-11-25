@@ -513,3 +513,37 @@ form.editor .aviso-fab { font-size: 14px; }
 .pdf-caja .df-h1 { font-size: 20px; }
 .pdf-caja .df-fila-firma td { height: 110px; }
 .pdf-caja .df-firma { max-height: 100px; }
+
+/* ---------- Buscador de empresas (lupa común a todas las pestañas) ---------- */
+.buscador-barra {
+  display: flex; align-items: center; gap: 10px; width: 100%; margin: 10px 0 2px; padding: 11px 14px;
+  border-radius: 12px; background: var(--card); border: 1.5px solid var(--line); color: var(--faint); font-size: 15px;
+}
+.buscador-barra .lupa { font-size: 17px; }
+.buscador-barra:active { border-color: var(--accent); }
+/* La hoja sale arriba para que el teclado del móvil no tape los resultados */
+.modal.busca { align-items: flex-start; }
+.modal.busca .sheet { border-radius: 0 0 22px 22px; max-height: 88vh; padding-top: calc(14px + env(safe-area-inset-top, 0px)); animation: bajar .2s ease-out; }
+@keyframes bajar { from { transform: translateY(-30px); } }
+@media (min-width: 760px) { .modal.busca { padding-top: 6vh; } .modal.busca .sheet { border-radius: 22px; padding-top: 18px; } }
+.busca-campo { position: relative; margin-bottom: 10px; }
+.busca-campo .input { padding-right: 46px; -webkit-appearance: none; appearance: none; }
+.busca-campo .input:focus { border-color: var(--accent); }
+.busca-campo .input::-webkit-search-cancel-button { display: none; }
+.busca-borrar {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px;
+  border-radius: 10px; display: grid; place-items: center; color: var(--soft); text-align: center;
+}
+.busca-borrar:active { background: var(--lavanda); }
+.busca-ayuda, .busca-cuenta { margin: 2px 2px 8px; }
+.busca-res {
+  display: grid; gap: 2px; width: 100%; padding: 10px 12px; margin-bottom: 8px;
+  border: 1px solid var(--line); border-radius: 12px; background: #fff;
+}
+.busca-res:active { background: var(--lavanda); }
+.busca-lugares { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+.busca-lugar { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--lavanda); color: var(--soft); }
+.busca-lugar.l-ruta { background: var(--azul); color: #2D5B86; }
+.busca-lugar.l-sel { background: var(--rosa); color: var(--accent-dark); }
+.busca-lugar.l-plan { background: var(--menta); color: var(--verde); }
+.busca-lugar.l-desg { background: var(--crema); color: #8A6414; }

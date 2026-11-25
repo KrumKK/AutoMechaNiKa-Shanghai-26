@@ -69,6 +69,28 @@ prueba('con una ficha abierta: no repinta hasta cerrarla', async () => {
   assert.ok(c.w.document.body.textContent.includes('Llegada del servidor'), 'repinta al cerrar');
 });
 
+prueba('con el buscador abierto: no repinta mientras se escribe y lo nuevo aparece al cerrarlo', async () => {
+  const c = arrancar({ conCopia: true });
+  c.$('[data-login="Krum"]').click();
+  await espera(40);
+  c.$('[data-tab="seleccionadas"]').click();
+  c.$('.buscador-barra').click();
+  const inp = c.$('#busca-q');
+  inp.value = 'ejemplo'; inp.dispatchEvent(new c.w.Event('input', { bubbles: true }));
+  await espera(400);
+  assert.equal(c.$('#busca-q'), inp, 'el buscador sigue abierto con el mismo campo');
+  assert.equal(inp.value, 'ejemplo');
+  assert.ok(!c.w.document.querySelector('main').textContent.includes('Llegada del servidor'));
+  c.$('#modal [data-cerrar]').click();
+  await espera(50);
+  assert.ok(c.w.document.body.textContent.includes('Llegada del servidor'), 'repinta al cerrar');
+  // Y al volver a abrir la lupa ya se encuentra lo que llegó del servidor
+  c.$('.buscador-barra').click();
+  const inp2 = c.$('#busca-q');
+  inp2.value = 'llegada'; inp2.dispatchEvent(new c.w.Event('input', { bubbles: true }));
+  assert.ok(c.$('[data-res="zz-servidor"]'), 'la ficha nueva aparece en el buscador');
+});
+
 prueba('primera vez (sin copia): espera a la sincronización antes de pintar', async () => {
   const c = arrancar({ conCopia: false });
   c.$('[data-login="Krum"]').click();

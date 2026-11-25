@@ -332,12 +332,14 @@
         <div class="marca-der">
           <span class="marca-user">${esc(state.user)}</span>
           <span class="avatar ${color(state.user)}">${esc(state.user[0])}</span>
+          <button class="icon-btn" data-accion="buscar" aria-label="Buscar empresa">🔍</button>
           <button class="icon-btn" data-accion="menu" aria-label="Menú">⋯</button>
         </div>
       </header>
       <nav class="tiles">
         ${TABS.map(([id, ico, txt]) => `<button class="tile ${state.tab === id ? 'on' : ''}" data-tab="${id}"><span class="tile-ico">${ico}</span><span>${txt}</span></button>`).join('')}
       </nav>
+      <button class="buscador-barra" data-accion="buscar"><span class="lupa" aria-hidden="true">🔍</span><span>Buscar empresa, ciudad, stand o contacto</span></button>
       <div class="chips-estado">
         <span id="chip-online" class="chip"></span>
         <span id="chip-estado" class="chip estado ${esc(state.estado.tipo)}">${esc(state.estado.texto)}</span>
@@ -1089,6 +1091,103 @@
     if (repintarPendiente) setTimeout(() => aplicarSincronizacion(), 0);
   }
 
+  // ═══════════ Buscador de empresas (solo lectura) ═══════════
+  // Busca en todas las fichas, de todas las pestañas, y abre la ficha por su id, igual que al pulsar
+  // una tarjeta. No escribe nada: el texto buscado solo se recuerda en memoria mientras la app está
+  // abierta. Los resultados se pintan dentro de su propia hoja, sin repintar la pantalla, para que
+  // el teclado no se cierre; y con la hoja abierta la sincronización espera, como con una ficha.
+  let ultimaBusqueda = '';
+
+  // Una entrada por empresa: la ficha de feria unida a una Seleccionada va con su ficha única
+  function indiceBusqueda() {
+    const unidaPor = new Map();
+    state.empresas.forEach(x => { if (tipoDe(x) === 'seleccionada' && x.feriaId) unidaPor.set(x.feriaId, x.id); });
+    const grupos = new Map();
+    for (const x of state.empresas) {
+      if (!x || !x.id) continue;
+      const p = principal(x);
+      const clave = (tipoDe(x) === 'feria' && unidaPor.get(x.id)) || p.id;
+      if (!grupos.has(clave)) grupos.set(clave, { fichas: [] });
+      grupos.get(clave).fichas.push(x);
+    }
+    const res = [];
+    grupos.forEach((g, clave) => {
+      const e = empresaPorId(clave) || g.fichas[0];
+      const fer = g.fichas.find(x => tipoDe(x) === 'feria') || feriaUnida(e);
+      const todas = fer && !g.fichas.includes(fer) ? g.fichas.concat(fer) : g.fichas;
+      const textos = [];
+      todas.forEach(x => {
+        textos.push(x.nombre, x.nombreZh, x.ciudad, x.contacto, x.rol, x.email, x.wechat, x.movil, x.lugarVisita, x.direccion, (x.prep || {}).grupo);
+        if (x.pabellon || x.stand) textos.push(`${x.pabellon || ''} ${x.stand || ''}`, `${x.pabellon || ''}${x.stand || ''}`);
+      });
+      res.push({ e, fer, nombre: norm([e.nombre, e.nombreZh, fer && fer !== e ? fer.nombre : ''].join(' ')), texto: norm(textos.filter(Boolean).join(' · ')) });
+    });
+    return res;
+  }
+
+  // En qué pestañas aparece la empresa
+  function lugaresBusqueda(r) {
+    const e = r.e, l = [];
+    if (r.fer) l.push(['ruta', `🗺️ Ruta · Pab. ${pabTxt(r.fer.pabellon) || '¿?'} · Stand ${r.fer.stand || '¿?'}`]);
+    if (tipoDe(e) === 'seleccionada') l.push(['sel', '🎯 Seleccionadas']);
+    if (tipoDe(e) === 'desguace') l.push(['desg', '♻️ Desguaces']);
+    if (estaEnPlan(e)) l.push(['plan', `🗓️ Planning · ${e.fecha ? fechaCorta(e.fecha) + (e.hora ? ' ' + e.hora : '') : 'sin día'} · ${CONF[confDe(e)].ico}`]);
+    else if (tipoDe(e) === 'visita') l.push(['plan', '🗓️ Fuera del planning']);
+    return l;
+  }
+
+  function resultadosBusqueda(indice, q) {
+    const toks = norm(q).split(/\s+/).filter(Boolean);
+    if (!toks.length) return '<p class="muted small busca-ayuda">Escribe parte del nombre (en inglés o en chino), la ciudad, el stand (por ejemplo 6.1 F13) o la persona de contacto.</p>';
+    const res = indice.filter(r => toks.every(t => r.texto.includes(t)))
+      .map(r => ({ r, peso: r.nombre.startsWith(toks[0]) ? 0 : toks.every(t => r.nombre.includes(t)) ? 1 : 2 }))
+      .sort((a, b) => a.peso - b.peso || nat(a.r.e.nombre, b.r.e.nombre));
+    if (!res.length) return `<p class="vacio">Ninguna empresa coincide con «${esc(q.trim())}».</p>`;
+    const MAX = 60;
+    return `<p class="muted small busca-cuenta">${res.length === 1 ? '1 empresa' : res.length + ' empresas'}${res.length > MAX ? ` · se muestran las ${MAX} primeras` : ''}</p>` +
+      res.slice(0, MAX).map(({ r }) => {
+        const e = r.e;
+        const sub = [e.ciudad || (r.fer && r.fer.ciudad), e.contacto ? '👤 ' + e.contacto : ''].filter(Boolean).join(' · ');
+        return `<button type="button" class="busca-res" data-res="${esc(e.id)}">
+          <b>${esc(e.nombre || 'Sin nombre')}</b>
+          ${e.nombreZh ? `<span class="zh">${esc(e.nombreZh)}</span>` : ''}
+          ${sub ? `<span class="muted small">${esc(sub)}</span>` : ''}
+          <span class="busca-lugares">${lugaresBusqueda(r).map(([c, t]) => `<span class="busca-lugar l-${c}">${esc(t)}</span>`).join('')}</span>
+        </button>`;
+      }).join('');
+  }
+
+  function abrirBuscador() {
+    const indice = indiceBusqueda();
+    const m = abrirModal(`
+      <div class="buscador">
+        <div class="editor-head"><h2>🔍 Buscar empresa</h2><button type="button" class="icon-btn" data-cerrar aria-label="Cerrar">✕</button></div>
+        <div class="busca-campo">
+          <input class="input" type="search" id="busca-q" placeholder="Nombre, ciudad, stand o contacto" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Buscar empresa">
+          <button type="button" class="busca-borrar" data-borrar-busqueda aria-label="Borrar la búsqueda">✕</button>
+        </div>
+        <div id="busca-res" aria-live="polite"></div>
+      </div>`, 'busca');
+    const inp = m.querySelector('#busca-q'), out = m.querySelector('#busca-res');
+    const pintarRes = () => { ultimaBusqueda = inp.value; out.innerHTML = resultadosBusqueda(indice, inp.value); };
+    inp.value = ultimaBusqueda;
+    pintarRes();
+    inp.addEventListener('input', pintarRes);
+    inp.addEventListener('keydown', ev => {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      const res = out.querySelectorAll('[data-res]');
+      if (res.length === 1) res[0].click(); else inp.blur();   // con varios, se cierra el teclado para ver la lista
+    });
+    m.addEventListener('click', ev => {
+      if (ev.target.closest('[data-borrar-busqueda]')) { inp.value = ''; pintarRes(); inp.focus(); return; }
+      const b = ev.target.closest('[data-res]');
+      if (b) abrirFicha(b.dataset.res);   // la misma ficha que se abre desde cualquier pestaña
+    });
+    inp.focus();
+    if (inp.value) inp.select();
+  }
+
   // ═══════════ Formularios de vuelo y hotel ═══════════
   const ESQUEMAS = {
     vuelo: { lista: 'vuelos', titulo: 'vuelo', campos: [
@@ -1695,6 +1794,7 @@
     }
     else if (d.present) abrirPresentacion(d.present);
     else if (d.accion === 'menu') abrirMenu();
+    else if (d.accion === 'buscar') abrirBuscador();
     else if (d.accion === 'exportar') exportarExcel();
     else if (d.accion === 'word') dialogoWord();
     else if (d.accion === 'offline') guardarOffline();
