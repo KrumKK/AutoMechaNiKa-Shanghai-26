@@ -4,12 +4,11 @@
 
 La app usa la misma vía que Misión China 2026:
 
-1. Pide un token de Microsoft Graph a la Azure Function `lizarte-pwa-token…/api/getToken`.
-2. Lee y escribe archivos en el sitio `lizarte.sharepoint.com/sites/MisionesComercialesICEX`, biblioteca por defecto.
-3. Todo va dentro de la carpeta `Automechanika-Shanghai-2026` (Graph la crea sola al guardar el primer archivo).
+1. Accede a SharePoint con el acceso que gestiona Sistemas de Lizarte.
+2. Lee y escribe solo en la carpeta de datos de la app (configurada en `config.js`).
 
 ```
-Automechanika-Shanghai-2026/
+carpeta de datos/
 ├── viaje.json                 vuelos, hoteles y notas generales de cada usuario
 ├── empresas/<id>.json         una ficha por empresa (feria o visita)
 └── fotos/<id>/<usuario>-….jpg fotos de cada ficha (JPEG reducido a 1600 px)
@@ -38,9 +37,8 @@ Si un envío falla por un problema pasajero (sin red, token, permisos 401/403, 4
 
 ## Para activarlo
 
-En `config.js`, poner `SHAREPOINT.activo: true`. La Azure Function debe aceptar peticiones (CORS) desde `https://krumkk.github.io`, igual que ya hace con Misión China 2026.
+En `config.js`, poner `SHAREPOINT.activo: true`. La configuración del acceso la lleva Sistemas de Lizarte.
 
-## Puntos a revisar con sistemas
+## Seguridad
 
-* El endpoint del token responde a cualquiera que lo llame, y su dirección está en el código público de GitHub. Quien lo conozca obtiene un token con los permisos que tenga la aplicación en Azure. Conviene limitarlo: permisos solo sobre el sitio `MisionesComercialesICEX` (Sites.Selected), CORS restringido y, idealmente, una clave o inicio de sesión de Microsoft.
-* La app no tiene contraseña: solo pide elegir usuario. La protección real de los datos es la del punto anterior.
+La gestión del acceso a SharePoint la lleva Sistemas de Lizarte. Cualquier duda, a Sistemas.
