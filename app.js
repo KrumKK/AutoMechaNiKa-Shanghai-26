@@ -710,6 +710,10 @@
       </div>`;
   }
 
+  // Distancia y tiempo desde el hotel: un texto fijo, orientativo, que se guarda en la ficha (la app no calcula rutas)
+  const PH_HOTEL = '52 km · 1 h 05 min en coche';
+  const desdeHotelHTML = (e, grande) => e && e.desdeHotel ? `<span class="pl-hotel${grande ? ' grande' : ''}">🚗 ${esc(e.desdeHotel)}</span>` : '';
+
   function filaPlan(e, conDia) {
     const c = confDe(e);
     const antes = movidaDe(e) ? fechaHora(e.fechaPlan) : null;
@@ -719,6 +723,7 @@
         <span class="pl-body">
           <span class="pl-top"><b>${esc(e.nombre || 'Sin nombre')}</b>${e.rango ? `<span class="badge rango r${esc(e.rango)}">${esc(e.rango)}</span>` : ''}${esDesg(e) ? '<span class="badge desg">♻️ Desguace</span>' : ''}${e.dependeXie ? '<span class="badge xie">Confirma Mr. Xie</span>' : ''}${e.separable ? '<span class="badge sep">⇄ se puede separar</span>' : ''}${tieneWx(e) ? '<span class="badge wxb">💬 WeChat</span>' : ''}</span>
           <span class="pl-loc">📍 ${zonaCorta(e) ? `<b class="zona-tag">${esc(zonaCorta(e))}</b> · ` : ''}${esc(ubicPlan(e))}</span>
+          ${desdeHotelHTML(e)}
           ${e.notaPlan ? `<span class="pl-nota">${esc(e.notaPlan)}</span>` : ''}
           <span class="pl-meta c-${c}">${conDia ? '📅 ' + esc(e.fecha ? diaTxt(fechaHora(e.fecha)) : 'Sin día') + ' · ' : ''}${esc(CONF[c].txt)}${e.hora ? ' · ' + esc(e.hora) : ''}${conDia && e.quien ? ' · ' + esc(e.quien) : ''}${antes ? ` · <span class="pl-movida">↪ antes, ${esc(diaTxt(antes))}</span>` : ''}</span>
         </span>
@@ -800,6 +805,7 @@
         <div class="editor-head"><h2>${esc(e.nombre || 'Visita')}</h2><button type="button" class="icon-btn" data-cerrar>✕</button></div>
         ${e.nombreZh ? `<p class="zh">${esc(e.nombreZh)}</p>` : ''}
         <p class="pl-loc grande">📍 ${zonaCorta(e) ? `<b class="zona-tag">${esc(zonaCorta(e))}</b> · ` : ''}${esc(ubicPlan(e))}</p>
+        ${desdeHotelHTML(e, true)}
         ${botonesWx(e)}
         <div class="campo"><span class="lbl">¿Nos ha confirmado la visita?</span>${radios('confirmacion', confDe(e), Object.entries(CONF).map(([k, o]) => [k, o.ico + ' ' + o.corto]))}</div>
         <div class="campos">
@@ -812,6 +818,7 @@
         <div class="campos">
           <label class="campo"><span class="lbl">Prioridad</span><select name="rango" class="input">${[['', 'Sin asignar'], ...Object.entries(RANGOS)].map(([k, t]) => `<option value="${k}" ${(e.rango || '') === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
           <label class="campo"><span class="lbl">Lugar exacto (si no es la ubicación de la ficha)</span><input class="input" name="lugarVisita" value="${esc(e.lugarVisita || '')}" placeholder="${esc(e.ciudad || '')}"></label>
+          <label class="campo"><span class="lbl">Desde el hotel (orientativo)</span><input class="input" name="desdeHotel" value="${esc(e.desdeHotel || '')}" placeholder="${esc(PH_HOTEL)}"></label>
           <label class="campo"><span class="lbl">Nota corta</span><input class="input" name="notaPlan" value="${esc(e.notaPlan || '')}"></label>
         </div>
         <div class="pie"><button type="button" class="btn soft" data-ver-ficha>Ficha completa</button><button type="submit" class="btn primary">Guardar</button></div>
@@ -1316,6 +1323,7 @@
             <label class="campo"><span class="lbl">Prioridad de la visita</span>
               <select name="rango" class="input">${[['', 'Sin asignar'], ...Object.entries(RANGOS)].map(([k, t]) => `<option value="${k}" ${(v.rango || '') === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
             ${campoHTML({ k: 'lugarVisita', label: 'Dirección o lugar de la visita', ph: v.ciudad || '' }, { lugarVisita: v.lugarVisita || v.direccion || '' })}
+            ${campoHTML({ k: 'desdeHotel', label: 'Desde el hotel (orientativo)', ph: PH_HOTEL }, v)}
             ${campoHTML({ k: 'notaPlan', label: 'Nota corta' }, v)}
             <label class="campo check-campo"><input type="checkbox" name="visitaHecha" ${v.visitaHecha ? 'checked' : ''}><span>Visita hecha</span></label>
           </div>
@@ -1355,7 +1363,7 @@
       if (tipo === 'feria') Object.assign(datos, datosFeria);
       if (tipo === 'visita') { if (!e || e.plan !== true) datos.plan = true; if (!e || e.visita !== true) datos.visita = true; }
       else if (cambios.has('plan')) { datos.plan = ahora.plan; datos.visita = ahora.plan; }
-      ['fecha', 'hora', 'quien', 'rango', 'lugarVisita', 'notaPlan', 'visitaHecha'].forEach(k => { if (cambios.has(k)) datos[k] = ahora[k]; });
+      ['fecha', 'hora', 'quien', 'rango', 'lugarVisita', 'desdeHotel', 'notaPlan', 'visitaHecha'].forEach(k => { if (cambios.has(k)) datos[k] = ahora[k]; });
       if (cambios.has('confirmacion')) datos.confirmacion = ahora.confirmacion || 'pendiente';
       if (e && cambios.has('fecha')) { const orig = e.fechaPlan || e.fecha || ''; datos.fechaPlan = orig && orig !== datos.fecha ? orig : ''; }
       const nuevoId = e ? e.id : uid();

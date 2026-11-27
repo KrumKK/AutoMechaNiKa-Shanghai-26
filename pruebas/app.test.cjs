@@ -96,6 +96,38 @@ prueba('Planning: cambiar quién va solo envía "quien"', async () => {
   assert.deepEqual(Object.keys(c.escrituras[0].p.set).filter(k => !['plan', 'visita'].includes(k)), ['quien']);
 });
 
+prueba('desde el hotel: se guarda solo ese campo (Planning y ficha) y se ve en la tarjeta', async () => {
+  const c = await arrancar();
+  c.$('[data-tab="planning"]').click(); await c.tick();
+  const item = c.$('[data-plan]');
+  const id = item.dataset.plan;
+  assert.equal(item.querySelector('.pl-hotel'), null, 'sin dato no se pinta nada');
+  item.click(); await c.tick();
+  let form = c.$('#form-plan');
+  c.escrituras.length = 0;
+  setValor(c.w, form.querySelector('[name=desdeHotel]'), '31 km · 48 min en coche');
+  await enviar(c.w, form, c.tick);
+  assert.equal(c.escrituras.length, 1, 'escrituras:\n         ' + resumen(c.escrituras));
+  assert.deepEqual(Object.keys(c.escrituras[0].p.set).filter(k => !['plan', 'visita'].includes(k)), ['desdeHotel']);
+  assert.equal(c.escrituras[0].p.set.desdeHotel, '31 km · 48 min en coche');
+  const tarjeta = c.$(`[data-plan="${id}"] .pl-hotel`);
+  assert.ok(tarjeta && tarjeta.textContent.includes('31 km · 48 min en coche'), 'se ve en la tarjeta del Planning');
+  // Desde la ficha completa: sin tocar no escribe; al cambiarlo, solo ese campo
+  c.$(`[data-plan="${id}"]`).click(); await c.tick();
+  c.$('[data-ver-ficha]').click(); await c.tick();
+  form = c.$('#form-ficha');
+  assert.equal(form.querySelector('[name=desdeHotel]').value, '31 km · 48 min en coche');
+  c.escrituras.length = 0;
+  await enviar(c.w, form, c.tick);
+  assert.equal(c.escrituras.length, 0, 'guardar sin tocar no escribe');
+  c.$(`[data-plan="${id}"]`).click(); await c.tick();
+  c.$('[data-ver-ficha]').click(); await c.tick();
+  form = c.$('#form-ficha');
+  setValor(c.w, form.querySelector('[name=desdeHotel]'), '30 km · 45 min en coche');
+  await enviar(c.w, form, c.tick);
+  assert.deepEqual(c.escrituras.map(e => e.p.set), [{ desdeHotel: '30 km · 45 min en coche' }]);
+});
+
 prueba('vuelo: cambiar la hora envía solo ese campo de ese vuelo', async () => {
   const c = await arrancar();
   c.$('[data-tab="general"]').click(); await c.tick();

@@ -547,3 +547,7 @@ form.editor .aviso-fab { font-size: 14px; }
 .busca-lugar.l-sel { background: var(--rosa); color: var(--accent-dark); }
 .busca-lugar.l-plan { background: var(--menta); color: var(--verde); }
 .busca-lugar.l-desg { background: var(--crema); color: #8A6414; }
+
+/* ---------- Distancia desde el hotel (Planning y ficha) ---------- */
+.pl-hotel { display: block; font-size: 13px; color: #2D5B86; }
+.pl-hotel.grande { display: inline-block; font-size: 14px; font-weight: 600; background: var(--azul); border-radius: 999px; padding: 3px 10px; margin: -6px 0 12px; }
