@@ -128,13 +128,13 @@ prueba('desde el hotel: se guarda solo ese campo (Planning y ficha) y se ve en l
   assert.deepEqual(c.escrituras.map(e => e.p.set), [{ desdeHotel: '30 km · 45 min en coche' }]);
 });
 
-prueba('presentaciones: vídeo, brochure y Refabricar EPS en China (ES / 中文) con todas sus diapositivas en disco', async () => {
+prueba('presentaciones: vídeo, brochure, Refabricar EPS en China (ES / 中文), Canal Europa y Constructores Europa, con todas sus diapositivas en disco', async () => {
   const c = await arrancar();
   c.$('[data-tab="presentaciones"]').click(); await c.tick();
   const ids = [...c.w.document.querySelectorAll('[data-present]')].map(b => b.dataset.present);
-  assert.deepEqual(ids, ['video', 'brochure', 'eps']);
+  assert.deepEqual(ids, ['video', 'brochure', 'eps', 'canal', 'constructores']);
   const man = c.w.PRESENTATION_SLIDE_MANIFEST;
-  assert.deepEqual(Object.keys(man).sort(), ['Presentaciones/refabricar-eps-china/eps-es', 'Presentaciones/refabricar-eps-china/eps-zh']);
+  assert.deepEqual(Object.keys(man).sort(), ['Presentaciones/canal-europa/canal-es', 'Presentaciones/constructores-europa/constructores-es', 'Presentaciones/refabricar-eps-china/eps-es', 'Presentaciones/refabricar-eps-china/eps-zh']);
   for (const [carpeta, ficheros] of Object.entries(man)) {
     assert.ok(ficheros.length > 0, 'carpeta vacía: ' + carpeta);
     for (const f of ficheros) assert.ok(fs.existsSync(path.join(PROY, carpeta, f)), 'falta ' + carpeta + '/' + f);
@@ -149,6 +149,14 @@ prueba('presentaciones: vídeo, brochure y Refabricar EPS en China (ES / 中文)
   assert.match(c.$('#modal .visor-slide img').getAttribute('src'), /eps-zh\/Diapositiva1\.JPG$/);
   c.$('#modal [data-mover="1"]').click(); await c.tick();
   assert.match(c.$('#modal .visor-slide img').getAttribute('src'), /eps-zh\/Diapositiva2\.JPG$/);
+  c.$('#modal [data-cerrar]').click(); await c.tick();
+  for (const [id, carpeta] of [['canal', 'canal-es'], ['constructores', 'constructores-es']]) {
+    c.$(`[data-present="${id}"]`).click(); await c.tick();
+    assert.deepEqual([...c.w.document.querySelectorAll('#modal [data-idioma]')].map(b => b.textContent), ['ES'], id + ': solo castellano');
+    assert.match(c.$('#modal .visor-slide img').getAttribute('src'), new RegExp(carpeta + '/Diapositiva1\\.JPG$'));
+    assert.match(c.$('#modal .visor-nav').textContent, /1 \/ 11/);
+    c.$('#modal [data-cerrar]').click(); await c.tick();
+  }
   assert.equal(c.escrituras.length, 0, 'ver presentaciones no escribe nada');
 });
 

@@ -988,7 +988,9 @@
   const PRESENTACIONES = [
     { id: 'video', titulo: 'Vídeo corporativo', sub: 'Lizarte · vídeo institucional en mandarín (2:19)', tipo: 'video', url: 'Presentaciones/lizarte-corporate.mp4' },
     { id: 'brochure', titulo: 'Brochure', sub: 'Catálogo corporativo Lizarte', tipo: 'enlace', url: 'brochure-liz-china.html' },
-    { id: 'eps', titulo: 'Refabricar EPS en China', sub: 'Alianza estratégica · Presentación bilingüe ES / 中文', tipo: 'slides', carpetas: { es: 'Presentaciones/refabricar-eps-china/eps-es', zh: 'Presentaciones/refabricar-eps-china/eps-zh' } }
+    { id: 'eps', titulo: 'Refabricar EPS en China', sub: 'Caso 1 · Alianza estratégica · ES / 中文', tipo: 'slides', carpetas: { es: 'Presentaciones/refabricar-eps-china/eps-es', zh: 'Presentaciones/refabricar-eps-china/eps-zh' } },
+    { id: 'canal', titulo: 'Canal Europa', sub: 'Casos 2 a 4 · Tu puerta al recambio independiente en Europa · ES', tipo: 'slides', carpetas: { es: 'Presentaciones/canal-europa/canal-es' } },
+    { id: 'constructores', titulo: 'Constructores Europa', sub: 'Caso 5 · Direcciones eléctricas para tus coches en Europa · ES', tipo: 'slides', carpetas: { es: 'Presentaciones/constructores-europa/constructores-es' } }
   ];
 
   function vistaPresentaciones() {
