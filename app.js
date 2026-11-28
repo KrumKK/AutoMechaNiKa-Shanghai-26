@@ -988,9 +988,7 @@
   const PRESENTACIONES = [
     { id: 'video', titulo: 'Vídeo corporativo', sub: 'Lizarte · vídeo institucional en mandarín (2:19)', tipo: 'video', url: 'Presentaciones/lizarte-corporate.mp4' },
     { id: 'brochure', titulo: 'Brochure', sub: 'Catálogo corporativo Lizarte', tipo: 'enlace', url: 'brochure-liz-china.html' },
-    { id: 'oem', titulo: 'OEM · TIER1', sub: 'Presentación trilingüe · ES / 中文 / EN', tipo: 'slides', carpetas: { es: 'Presentaciones/oem-tier1/oem-es', zh: 'Presentaciones/oem-tier1/oem-ch', en: 'Presentaciones/oem-tier1/oem-en' } },
-    { id: 'reman', titulo: 'Reman', sub: 'Joint Venture · Refabricación EPS para China (中文)', tipo: 'enlace', url: 'Presentaciones/reman/REMAN_china-Lizarte_mandarin.pdf' },
-    { id: 'div', titulo: 'Diversificación', sub: 'Carrusel trilingüe · ES / 中文 / EN', tipo: 'slides', carpetas: { es: 'Presentaciones/diversificacion/div-es', zh: 'Presentaciones/diversificacion/div-zh', en: 'Presentaciones/diversificacion/div-en' } }
+    { id: 'eps', titulo: 'Refabricar EPS en China', sub: 'Alianza estratégica · Presentación bilingüe ES / 中文', tipo: 'slides', carpetas: { es: 'Presentaciones/refabricar-eps-china/eps-es', zh: 'Presentaciones/refabricar-eps-china/eps-zh' } }
   ];
 
   function vistaPresentaciones() {
@@ -1004,7 +1002,7 @@
             <span class="flecha-der">›</span>
           </button>`).join('')}
         <button class="btn soft ancho" data-accion="offline">⬇️ Guardar presentaciones para usarlas sin conexión</button>
-        <p class="nota-info">El vídeo necesita conexión. Las diapositivas, el brochure y el PDF quedan guardados en el móvil tras pulsar el botón.</p>
+        <p class="nota-info">El vídeo necesita conexión. Las diapositivas y el brochure quedan guardados en el móvil tras pulsar el botón.</p>
       </section>`;
   }
 
@@ -1062,7 +1060,7 @@
   }
 
   async function guardarOffline() {
-    const urls = ['brochure-liz-china.html', 'Presentaciones/reman/REMAN_china-Lizarte_mandarin.pdf'];
+    const urls = ['brochure-liz-china.html'];
     PRESENTACIONES.filter(p => p.tipo === 'slides').forEach(p => Object.values(p.carpetas).forEach(c => urls.push(...slidesDe(c))));
     let ok = 0;
     toast('Descargando ' + urls.length + ' archivos…');

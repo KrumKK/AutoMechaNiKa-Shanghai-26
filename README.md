@@ -12,7 +12,7 @@ App móvil (PWA) para preparar y seguir la visita a Automechanika Shanghai 2026 
 | Eventos | Automechanika Shanghai (empresas de la feria) y Visita a empresas. Cada empresa tiene su ficha con notas y fotos de cada usuario |
 | Ruta stands | Recorrido ordenado por pabellón y stand, o importantes primero; se marcan los stands visitados |
 | Resumen | Cifras y todo lo anotado en las fichas; exportación a Excel |
-| Presentaciones | Vídeo corporativo, brochure, OEM · TIER1, Reman y Diversificación |
+| Presentaciones | Vídeo corporativo, brochure y Refabricar EPS en China (diapositivas ES / 中文) |
 
 ## Usuarios
 

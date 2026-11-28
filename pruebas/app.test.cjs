@@ -128,6 +128,30 @@ prueba('desde el hotel: se guarda solo ese campo (Planning y ficha) y se ve en l
   assert.deepEqual(c.escrituras.map(e => e.p.set), [{ desdeHotel: '30 km · 45 min en coche' }]);
 });
 
+prueba('presentaciones: vídeo, brochure y Refabricar EPS en China (ES / 中文) con todas sus diapositivas en disco', async () => {
+  const c = await arrancar();
+  c.$('[data-tab="presentaciones"]').click(); await c.tick();
+  const ids = [...c.w.document.querySelectorAll('[data-present]')].map(b => b.dataset.present);
+  assert.deepEqual(ids, ['video', 'brochure', 'eps']);
+  const man = c.w.PRESENTATION_SLIDE_MANIFEST;
+  assert.deepEqual(Object.keys(man).sort(), ['Presentaciones/refabricar-eps-china/eps-es', 'Presentaciones/refabricar-eps-china/eps-zh']);
+  for (const [carpeta, ficheros] of Object.entries(man)) {
+    assert.ok(ficheros.length > 0, 'carpeta vacía: ' + carpeta);
+    for (const f of ficheros) assert.ok(fs.existsSync(path.join(PROY, carpeta, f)), 'falta ' + carpeta + '/' + f);
+  }
+  c.escrituras.length = 0;
+  c.$('[data-present="eps"]').click(); await c.tick();
+  const idiomas = [...c.w.document.querySelectorAll('#modal [data-idioma]')].map(b => b.textContent);
+  assert.deepEqual(idiomas, ['ES', '中文']);
+  assert.match(c.$('#modal .visor-slide img').getAttribute('src'), /eps-es\/Diapositiva1\.JPG$/);
+  assert.match(c.$('#modal .visor-nav').textContent, /1 \/ 12/);
+  c.$('#modal [data-idioma="zh"]').click(); await c.tick();
+  assert.match(c.$('#modal .visor-slide img').getAttribute('src'), /eps-zh\/Diapositiva1\.JPG$/);
+  c.$('#modal [data-mover="1"]').click(); await c.tick();
+  assert.match(c.$('#modal .visor-slide img').getAttribute('src'), /eps-zh\/Diapositiva2\.JPG$/);
+  assert.equal(c.escrituras.length, 0, 'ver presentaciones no escribe nada');
+});
+
 prueba('vuelo: cambiar la hora envía solo ese campo de ese vuelo', async () => {
   const c = await arrancar();
   c.$('[data-tab="general"]').click(); await c.tick();
