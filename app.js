@@ -925,7 +925,7 @@
             <button class="parada-body" data-ficha="${esc(e.id)}">
               ${badgeIdent(e)}
               <span class="emp-top"><span class="num">${orden}</span><b>${esc(e.nombre || 'Sin nombre')}</b></span>
-              <span class="muted">Pab. ${esc(pabTxt(e.pabellon) || '¿?')} · Stand ${esc(e.stand || '¿?')}</span>
+              <span class="muted">Pab. ${esc(pabTxt(e.pabellon) || '¿?')} · Stand ${esc(e.stand || '¿?')}${(() => { const r = registroVisita(e); return r ? ' · 🕒 ' + esc((r.aprox ? 'aprox. ' : '') + horaChina(r.iso).replace(' hacia las ', ', ')) : ''; })()}</span>
               ${avisoFabrica(e)}
               <span class="tags">${badgeNivel(e)}${badgeComp(principal(e))}${badgeLinea(e)}${marcasEmpresa(principal(e))}</span>
             </button>
@@ -1273,6 +1273,32 @@
       ${filas.map(([k, v]) => `<div class="prep-fila"><span class="lbl">${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</div>` : '';
   }
 
+  // ═══════════ Registro con día y hora (hora de China) ═══════════
+  // Al marcar «Stand visitado» o «Visita hecha», y al dar de alta una ficha, se guarda cuándo y quién.
+  const sello = (campo, on) => on ? { [campo + 'En']: new Date().toISOString(), [campo + 'Por']: state.user || '' } : { [campo + 'En']: '', [campo + 'Por']: '' };
+  function horaChina(iso) {
+    const d = new Date(iso);
+    if (!iso || isNaN(d)) return '';
+    const p = {};
+    new Intl.DateTimeFormat('es-ES', { timeZone: 'Asia/Shanghai', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(d).forEach(x => { p[x.type] = x.value; });
+    return p.day + '/' + p.month + '/' + p.year + ' hacia las ' + p.hour + ':' + p.minute;
+  }
+  // Visitas marcadas antes de existir el registro: se toma la primera foto o nota del viaje (aproximado)
+  const INICIO_VIAJE = '2026-12-01';
+  function registroVisita(e) {
+    if (!e || !e.visitado) return null;
+    if (e.visitadoEn) return { iso: e.visitadoEn, por: e.visitadoPor || '', aprox: false };
+    let iso = '', por = '';
+    Object.entries(e.usuarios || {}).forEach(([u, b]) => {
+      [...(b.fotos || []).map(x => x.fecha), String(b.texto || '').trim() ? b.actualizado : '']
+        .forEach(t => { if (t && t >= INICIO_VIAJE && (!iso || t < iso)) { iso = t; por = u; } });
+    });
+    return iso ? { iso, por, aprox: true } : null;
+  }
+  const registroTxt = r => r ? (r.aprox ? 'Aprox. ' : '') + horaChina(r.iso) + ' (hora de China)' + (r.por ? ' · ' + r.por : '') + (r.aprox ? ' · según la primera foto o nota' : '') : '';
+  const lineaRegistro = txt => txt ? `<p class="muted small registro">🕒 ${esc(txt)}</p>` : '';
+
   function abrirFicha(id, tipoNuevo) {
     let e = id ? empresaPorId(id) : null;
     e = principal(e);                       // la ficha de feria unida abre la ficha única
@@ -1312,6 +1338,7 @@
             <label class="campo check-campo"><input type="checkbox" name="competidor" ${v.competidor ? 'checked' : ''}><span>👁 Competidor a vigilar</span></label>
             <label class="campo check-campo"><input type="checkbox" name="f_visitado" ${f.visitado ? 'checked' : ''}><span>Stand visitado</span></label>
           </div>
+          ${lineaRegistro(registroTxt(registroVisita(f)))}
         </div>` : ''}
         <div class="bloque-visita">
           <div class="prep-tit">🗓️ Visita después de la feria</div>
@@ -1327,11 +1354,13 @@
             ${campoHTML({ k: 'notaPlan', label: 'Nota corta' }, v)}
             <label class="campo check-campo"><input type="checkbox" name="visitaHecha" ${v.visitaHecha ? 'checked' : ''}><span>Visita hecha</span></label>
           </div>
+          ${v.visitaHecha && v.visitaHechaEn ? lineaRegistro('Visita hecha: ' + horaChina(v.visitaHechaEn) + ' (hora de China)' + (v.visitaHechaPor ? ' · ' + v.visitaHechaPor : '')) : ''}
           ${movidaDe(v) ? `<p class="muted small">Prevista al principio el ${esc(diaTxt(fechaHora(v.fechaPlan)))}.</p>` : ''}
         </div>
         ${prepHTML(v)}
         ${fer && fer.id && fer !== v ? prepHTML(fer) : ''}
         ${e ? CFG.USUARIOS.map(u => bloqueUsuarioHTML(e, u)).join('') : '<p class="nota-info">Guarda la ficha para poder escribir notas y subir fotos.</p>'}
+        ${e && e.creadoEn ? lineaRegistro('Alta en la app: ' + horaChina(e.creadoEn) + ' (hora de China)' + (e.creadoPor ? ' · ' + e.creadoPor : '')) : ''}
         <div class="pie">
           ${e ? '<button type="button" class="btn peligro" data-borrar>Eliminar ficha</button>' : '<span></span>'}
           <button type="submit" class="btn primary">Guardar</button>
@@ -1357,6 +1386,7 @@
       const datosFeria = {};
       if (conFeria) {
         [['f_pabellon', 'pabellon'], ['f_stand', 'stand'], ['f_ident', 'ident'], ['f_visitado', 'visitado']].forEach(([f, k]) => { if (cambios.has(f)) datosFeria[k] = ahora[f]; });
+        if (cambios.has('f_visitado')) Object.assign(datosFeria, sello('visitado', ahora.f_visitado));
         if (cambios.has('f_categoria')) datosFeria.categoria = ahora.f_categoria || 'principal';
         if (cambios.has('competidor')) datos.competidor = ahora.competidor;
       }
@@ -1364,6 +1394,8 @@
       if (tipo === 'visita') { if (!e || e.plan !== true) datos.plan = true; if (!e || e.visita !== true) datos.visita = true; }
       else if (cambios.has('plan')) { datos.plan = ahora.plan; datos.visita = ahora.plan; }
       ['fecha', 'hora', 'quien', 'rango', 'lugarVisita', 'desdeHotel', 'notaPlan', 'visitaHecha'].forEach(k => { if (cambios.has(k)) datos[k] = ahora[k]; });
+      if (cambios.has('visitaHecha')) Object.assign(datos, sello('visitaHecha', ahora.visitaHecha));
+      if (!e) Object.assign(datos, { creadoEn: new Date().toISOString(), creadoPor: state.user || '' });
       if (cambios.has('confirmacion')) datos.confirmacion = ahora.confirmacion || 'pendiente';
       if (e && cambios.has('fecha')) { const orig = e.fechaPlan || e.fecha || ''; datos.fechaPlan = orig && orig !== datos.fecha ? orig : ''; }
       const nuevoId = e ? e.id : uid();
@@ -1798,7 +1830,7 @@
     else if (d.ficha) abrirFicha(d.ficha);
     else if (d.visitado) {
       const emp = empresaPorId(d.visitado);
-      if (emp) { await parchear(rutaEmpresa(emp.id), { set: { visitado: !emp.visitado } }); pintar(); }
+      if (emp) { const on = !emp.visitado; await parchear(rutaEmpresa(emp.id), { set: Object.assign({ visitado: on }, sello('visitado', on)) }); pintar(); }
     }
     else if (d.present) abrirPresentacion(d.present);
     else if (d.accion === 'menu') abrirMenu();

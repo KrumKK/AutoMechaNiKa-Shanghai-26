@@ -80,6 +80,26 @@ prueba('cambiar el stand desde la Seleccionada: solo escribe "stand" en la ficha
   assert.deepEqual(c.escrituras[0].p.set, { stand: 'Z99' });
 });
 
+prueba('marcar el stand visitado guarda día, hora y quién, y se ve en la ficha', async () => {
+  const c = await arrancar();
+  let form = await abrirFichaSel(c, 's-01-ejemplo');
+  c.escrituras.length = 0;
+  const caja = form.querySelector('[name=f_visitado]');
+  setValor(c.w, caja, !caja.checked);
+  await enviar(c.w, form, c.tick);
+  assert.equal(c.escrituras.length, 1, 'escrituras:\n         ' + resumen(c.escrituras));
+  const s = c.escrituras[0].p.set;
+  assert.equal(c.escrituras[0].ruta, 'empresas/f-01-ejemplo.json');
+  if (s.visitado) {
+    assert.ok(/^\d{4}-\d{2}-\d{2}T/.test(s.visitadoEn), 'visitadoEn: ' + s.visitadoEn);
+    assert.ok(typeof s.visitadoPor === 'string');
+    form = await abrirFichaSel(c, 's-01-ejemplo');
+    assert.ok(/hacia las \d{2}:\d{2} \(hora de China\)/.test(form.querySelector('.registro').textContent), 'no se ve el registro en la ficha');
+  } else {
+    assert.equal(s.visitadoEn, '');
+  }
+});
+
 prueba('Planning: cambiar quién va solo envía "quien"', async () => {
   const c = await arrancar();
   c.$('[data-tab="planning"]').click(); await c.tick();

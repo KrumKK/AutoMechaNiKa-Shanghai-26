@@ -27,6 +27,28 @@
   const fechaCorta = iso => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3] + '/' + m[2] + '/' + m[1] : (iso || ''); };
   const hoyTxt = () => { const h = new Date(); return dos(h.getDate()) + '-' + dos(h.getMonth() + 1) + '-' + h.getFullYear(); };
 
+  // Registro con día y hora, siempre en hora de China (donde se hicieron las visitas)
+  function horaChina(iso) {
+    const d = new Date(iso);
+    if (!iso || isNaN(d)) return '';
+    const p = {};
+    new Intl.DateTimeFormat('es-ES', { timeZone: 'Asia/Shanghai', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(d).forEach(x => { p[x.type] = x.value; });
+    return p.day + '/' + p.month + '/' + p.year + ' hacia las ' + p.hour + ':' + p.minute;
+  }
+  const INICIO_VIAJE = '2026-12-01';
+  function registroVisita(e) {
+    if (!e || !e.visitado) return '';
+    if (e.visitadoEn) return horaChina(e.visitadoEn) + ' (hora de China)' + (e.visitadoPor ? ' · ' + e.visitadoPor : '');
+    let iso = '', por = '';
+    Object.entries(e.usuarios || {}).forEach(([u, b]) => {
+      [...(b.fotos || []).map(x => x.fecha), String(b.texto || '').trim() ? b.actualizado : '']
+        .forEach(t => { if (t && t >= INICIO_VIAJE && (!iso || t < iso)) { iso = t; por = u; } });
+    });
+    return iso ? 'Aprox. ' + horaChina(iso) + ' (hora de China)' + (por ? ' · ' + por : '') + ' · según la primera foto o nota' : '';
+  }
+  const conHora = (iso, por) => iso ? horaChina(iso) + ' (hora de China)' + (por ? ' · ' + por : '') : '';
+
   async function dimensiones(blob) {
     try {
       if (window.createImageBitmap) { const b = await createImageBitmap(blob); const r = { w: b.width, h: b.height }; b.close && b.close(); return r; }
@@ -138,7 +160,7 @@
         const fotos = campo === 'texto' && incluirFotos ? (b.fotos || []).map(f => f.ruta) : [];
         if (!texto && !fotos.length) continue;
         const cuerpo = texto ? parrafos(texto, { size: 20 }) : [new Paragraph({ children: [run('Sin notas escritas.', { italics: true, color: GRIS_SUAVE })] })];
-        out.push(recuadro('Notas de ' + u, cuerpo, colorU(u)));
+        out.push(recuadro('Notas de ' + u + (texto && b.actualizado ? ' · última edición ' + horaChina(b.actualizado) : ''), cuerpo, colorU(u)));
         if (fotos.length) out.push(vacio(60), ...(await bloqueFotos(fotos)));
         out.push(vacio(100));
       }
@@ -224,7 +246,9 @@
       const datos = tablaDatos([
         esDesg ? ['Día previsto', [fechaLarga(e.fecha), e.hora].filter(Boolean).join(' · ')] : esSelec ? ['En la feria', e._feria ? (e.enFeriaDuda ? 'Posiblemente: ' : '') + 'Pabellón ' + (pabTxt(e._feria.pabellon) || '¿?') + ' · Stand ' + (e._feria.stand || '¿?') : ''] : esFeria ? ['Pabellón / stand', (e.pabellon ? 'Pabellón ' + pabTxt(e.pabellon) : 'Sin pabellón') + (e.stand ? ' · Stand ' + e.stand : '')] : ['Cuándo', [fechaLarga(e.fecha), e.hora].filter(Boolean).join(' · ')],
         ['Estado', estado],
-        ['Visita a fábrica', e.visita ? ['Sí', e.fecha ? fechaCorta(e.fecha) : '', e.hora, e.visitaHecha ? 'hecha' : ''].filter(Boolean).join(' · ') : ''],
+        ['Visita registrada', registroVisita(e._feria && !e.visitado ? e._feria : e)],
+        ['Visita a fábrica', e.visita ? ['Sí', e.fecha ? fechaCorta(e.fecha) : '', e.hora, e.visitaHecha ? 'hecha' + (e.visitaHechaEn ? ', registrada el ' + conHora(e.visitaHechaEn, e.visitaHechaPor) : '') : ''].filter(Boolean).join(' · ') : ''],
+        ['Alta en la app', conHora(e.creadoEn, e.creadoPor)],
         ['Ubicación', [e.direccion, e.ciudad, e.pais].filter(Boolean).join(', ')],
         ['Contacto', [e.contacto, e.rol].filter(Boolean).join(' · ')],
         ['Email', e.email], ['Teléfono', e.telefono], ['Web / WeChat', e.web]
