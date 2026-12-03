@@ -317,6 +317,7 @@
     ['eventos', '📅', 'Eventos'],
     ['seleccionadas', '🎯', 'Seleccionadas'],
     ['ruta', '🗺️', 'Ruta optimizada'],
+    ['gas', '🔥', 'A todo gas'],
     ['planning', '🗓️', 'Planning post feria'],
     ['desguaces', '♻️', 'Preselección de desguaces'],
     ['resumen', '📊', 'Resumen'],
@@ -325,7 +326,7 @@
 
   function pintar() {
     const y = window.scrollY;
-    const vistas = { general: vistaGeneral, eventos: vistaEventos, seleccionadas: vistaSeleccionadas, ruta: vistaRuta, planning: vistaPlanning, visitar: vistaPlanning, desguaces: vistaDesguaces, resumen: vistaResumen, presentaciones: vistaPresentaciones };
+    const vistas = { general: vistaGeneral, eventos: vistaEventos, seleccionadas: vistaSeleccionadas, ruta: vistaRuta, gas: vistaGas, planning: vistaPlanning, visitar: vistaPlanning, desguaces: vistaDesguaces, resumen: vistaResumen, presentaciones: vistaPresentaciones };
     root.innerHTML = `
       <header class="marca">
         <img src="lizarte-logo.png" alt="Lizarte" class="marca-logo" width="120" height="34">
@@ -946,6 +947,97 @@
         ${lista}
       </section>
       <section class="card bloque">${notasHTML(VIAJE, state.viaje, 'notasRuta', '📝 Notas de la ruta')}</section>`;
+  }
+
+  // ═══════════ A todo gas: solo los stands que quedan ═══════════
+  // No copia nada: lee las mismas fichas de feria. Al marcar «He visto» (aquí o en cualquier otra
+  // pestaña) la ficha queda con el stand visitado y desaparece sola de esta lista.
+  const RE_DESCARTE = /no interesa|descartad|visto de pasada/i;
+  const descartada = e => [e.notaPlan, principal(e).notaPlan].some(t => RE_DESCARTE.test(t || ''));
+  const yaVisto = e => !!(e.visitado || e.visitaHecha);
+  // «F09 + 6.1 C44», «D47 y F67»: para ordenar vale el primero
+  const primerTrozo = s => String(s || '').split(/\s*\+\s*|\s+y\s+|\s*,\s*|\s*\/\s*/)[0].trim();
+  // Entran las fichas de feria con pabellón o stand, de las tres prioridades y sin descartar
+  const entraGas = e => nivel(e) <= 2 && !!(e.pabellon || e.stand) && !descartada(e);
+  function pendientesGas() {
+    return feria().filter(e => entraGas(e) && !yaVisto(e))
+      .sort((a, b) => nivel(a) - nivel(b) || nat(primerTrozo(a.pabellon), primerTrozo(b.pabellon)) || nat(primerTrozo(a.stand), primerTrozo(b.stand)) || nat(a.nombre, b.nombre));
+  }
+  // Lo que hay que preguntar en el stand, sacado de las notas («preguntar…», «PREGUNTAR EN LA FERIA: …»)
+  function preguntaDe(e, p) {
+    const textos = [e.notaPlan, p.notaPlan, (e.prep || {}).observaciones, ...CFG.USUARIOS.map(u => bloque(p, u).texto)];
+    for (const t of textos) {
+      const s = String(t || '');
+      const i = s.search(/pregunt/i);
+      if (i < 0) continue;
+      let r = s.slice(i).replace(/\s*\n+\s*/g, ' · ').trim();
+      const fin = r.search(/\.(\s|$)/);
+      if (fin > 20) r = r.slice(0, fin);
+      if (r.length > 170) r = r.slice(0, 167).trim() + '…';
+      return r.charAt(0).toUpperCase() + r.slice(1);
+    }
+    return '';
+  }
+  // Lo que hace a una ficha distinta de una básica: se marca en color llamativo con la acción concreta
+  function especialesGas(e) {
+    const p = principal(e), out = [];
+    if (estaEnPlan(p) && confDe(p) === 'pendiente' && !p.dependeXie)
+      out.push(['🏭', 'Visita a fábrica sin confirmar: cerrar día y hora en el stand' + (p.fecha ? ' (propuesto: ' + diaTxt(fechaHora(p.fecha)) + ')' : '')]);
+    if (p.dependeXie && estaEnPlan(p) && confDe(p) !== 'no')
+      out.push(['🤝', 'La visita a su fábrica la cierra Mr. Xie: en el stand, solo saludar']);
+    if (p.competidor || e.competidor) out.push(['👁', 'Competidor: no enseñar proceso']);
+    const preg = preguntaDe(e, p);
+    if (preg) out.push(['❓', preg]);
+    if (/stand cambiado/i.test((e.prep || {}).aviso || '')) out.push(['📍', 'Stand cambiado: comprobar en el plano que está en ' + [e.pabellon, e.stand].filter(Boolean).join(' ')]);
+    return out;
+  }
+
+  function vistaGas() {
+    const lista = pendientesGas();
+    const cifra = n => {
+      const todas = feria().filter(e => entraGas(e) && nivel(e) === n);
+      const quedan = todas.filter(e => !yaVisto(e)).length;
+      return { quedan, total: todas.length, hechas: todas.length - quedan };
+    };
+    const c = [0, 1, 2].map(cifra);
+    const quedanTodas = c.reduce((s, x) => s + x.quedan, 0);
+    const caja = (x, n) => `
+      <div class="gas-cifra niv${n}">
+        <b>${x.quedan}</b><span>${esc(NIVELES[n].plural)}</span>
+        <small>quedan de ${x.total}</small>
+        <div class="barra"><span style="width:${x.total ? Math.round(x.hechas * 100 / x.total) : 0}%"></span></div>
+      </div>`;
+    let html = '';
+    if (!lista.length) html = '<p class="vacio">🎉 No queda ningún stand pendiente.</p>';
+    else {
+      let grupo = null, pab = null;
+      html = lista.map(e => {
+        const n = nivel(e);
+        let cab = '';
+        if (n !== grupo) { cab += `<h3 class="grupo gas-grupo niv${n}">${esc(NIVELES[n].plural)} · quedan ${c[n].quedan}</h3>`; grupo = n; pab = null; }
+        const pb = primerTrozo(e.pabellon) || 'sin pabellón';
+        if (pb !== pab) { cab += `<h4 class="gas-pab">Pabellón ${esc(pabTxt(pb))}</h4>`; pab = pb; }
+        const esp = especialesGas(e);
+        return cab + `
+          <div class="card gas ${claseNivel(e)} ${esp.length ? 'especial' : ''}">
+            <button class="gas-body" data-ficha="${esc(e.id)}">
+              <span class="gas-linea"><b>${esc(e.nombre || 'Sin nombre')}</b><span class="gas-stand">${esc(pabTxt(e.pabellon) || '¿?')} · ${esc(e.stand || '¿?')}</span></span>
+              ${esp.length ? `<span class="gas-esp">${esp.map(([i, t]) => `<span>${i} ${esc(t)}</span>`).join('')}</span>` : ''}
+            </button>
+            <button class="btn-visto" data-visto="${esc(e.id)}">✓ He visto</button>
+          </div>`;
+      }).join('');
+    }
+    return `
+      <section>
+        <div class="sec-head"><h2>🔥 A todo gas</h2></div>
+        <div class="card gas-resumen">
+          <p class="gas-total"><b>${quedanTodas}</b> stands por ver</p>
+          <div class="gas-cifras">${c.map(caja).join('')}</div>
+        </div>
+        <p class="nota-info">ℹ️ Solo salen los stands pendientes, por prioridad y, dentro de cada una, por pabellón y stand en orden alfabético y numérico. Al pulsar «He visto» desaparecen. No salen las descartadas («No interesa», «Descartada», «Visto de pasada»). Las tarjetas en rosa intenso piden algo especial. Para desmarcar una por error, usa la Ruta optimizada o la ficha.</p>
+        ${html}
+      </section>`;
   }
 
   // ═══════════ Resumen ═══════════
@@ -1819,7 +1911,7 @@
     if (bv) { toggleVisita(bv.dataset.visita); return; }
     const bd = e.target.closest('[data-documento]');
     if (bd) { abrirDocumento(bd.dataset.documento); return; }
-    const t = e.target.closest('[data-tab],[data-set],[data-nuevo],[data-editar],[data-plan],[data-ficha],[data-visitado],[data-present],[data-accion]');
+    const t = e.target.closest('[data-tab],[data-set],[data-nuevo],[data-editar],[data-plan],[data-ficha],[data-visitado],[data-visto],[data-present],[data-accion]');
     if (!t) return;
     const d = t.dataset;
     if (d.tab) { state.tab = d.tab; ls.set('ams26:tab', d.tab); pintar(); window.scrollTo(0, 0); }
@@ -1831,6 +1923,11 @@
     else if (d.visitado) {
       const emp = empresaPorId(d.visitado);
       if (emp) { const on = !emp.visitado; await parchear(rutaEmpresa(emp.id), { set: Object.assign({ visitado: on }, sello('visitado', on)) }); pintar(); }
+    }
+    else if (d.visto) {
+      // A todo gas: solo marca (nunca desmarca) y la tarjeta desaparece
+      const emp = empresaPorId(d.visto);
+      if (emp && !emp.visitado) { await parchear(rutaEmpresa(emp.id), { set: Object.assign({ visitado: true }, sello('visitado', true)) }); pintar(); toast('✓ Visto: ' + (emp.nombre || '')); }
     }
     else if (d.present) abrirPresentacion(d.present);
     else if (d.accion === 'menu') abrirMenu();

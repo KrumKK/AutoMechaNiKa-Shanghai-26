@@ -100,6 +100,22 @@ prueba('marcar el stand visitado guarda día, hora y quién, y se ve en la ficha
   }
 });
 
+prueba('A todo gas: solo pendientes; «He visto» marca con hora y la tarjeta desaparece', async () => {
+  const c = await arrancar();
+  c.$('[data-tab="gas"]').click(); await c.tick();
+  assert.ok(c.$('[data-visto="f-01-ejemplo"]'), 'la pendiente sale');
+  assert.equal(c.$('[data-visto="f-02-ejemplo"]'), null, 'la ya visitada no sale');
+  const antes = c.$('.gas-total b').textContent;
+  c.escrituras.length = 0;
+  c.$('[data-visto="f-01-ejemplo"]').click(); await c.tick(); await c.tick();
+  assert.equal(c.escrituras.length, 1, 'escrituras:\n         ' + resumen(c.escrituras));
+  assert.equal(c.escrituras[0].ruta, 'empresas/f-01-ejemplo.json');
+  assert.equal(c.escrituras[0].p.set.visitado, true);
+  assert.ok(/^\d{4}-\d{2}-\d{2}T/.test(c.escrituras[0].p.set.visitadoEn));
+  assert.equal(c.$('[data-visto="f-01-ejemplo"]'), null, 'desaparece');
+  assert.equal(Number(c.$('.gas-total b').textContent), Number(antes) - 1, 'el contador baja');
+});
+
 prueba('Planning: cambiar quién va solo envía "quien"', async () => {
   const c = await arrancar();
   c.$('[data-tab="planning"]').click(); await c.tick();
