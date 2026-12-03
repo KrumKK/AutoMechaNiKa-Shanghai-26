@@ -579,3 +579,21 @@ form.editor .aviso-fab { font-size: 14px; }
 .gas-esp { display: grid; gap: 4px; }
 .gas-esp span { display: block; background: #FF2E88; color: #fff; font-weight: 800; font-size: 13px; line-height: 1.3; border-radius: 8px; padding: 5px 8px; }
 @media (max-width: 380px) { .btn-visto { min-width: 78px; font-size: 14px; } }
+
+/* v1.26: volver al stand antes de decidir la visita a fábrica */
+.revisitas { margin-top: 26px; }
+.rev-titulo { color: #4A22C9; }
+.card.revisita { background: #EEE6FF; border: 2px solid #6C3CFF; border-left: 8px solid #6C3CFF; box-shadow: 0 0 0 3px rgba(108, 60, 255, .15); padding: 10px 12px; margin-bottom: 10px; display: grid; gap: 8px; }
+.rev-aviso { display: block; background: #6C3CFF; color: #fff; font-weight: 800; font-size: 14px; border-radius: 8px; padding: 6px 9px; letter-spacing: .2px; }
+.rev-cita { font-weight: 700; font-size: 13.5px; color: #34205F; }
+.rev-nota { font-size: 13px; color: #3E3654; background: #fff; border-radius: 8px; padding: 5px 8px; border: 1px solid #DCD0FF; }
+.rev-botones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn-mantener, .btn-cancelar { border: 0; border-radius: 12px; font-weight: 800; font-size: 15px; padding: 11px 8px; color: #fff; }
+.btn-mantener { background: #4FBF8F; }
+.btn-cancelar { background: #E5484D; }
+.btn-mantener:active, .btn-cancelar:active { transform: scale(.97); }
+/* Planning: visita cancelada tras volver al stand */
+.pl-item.cancelada { background: #FFECEC; border-color: #F3B4B4; }
+.pl-item.cancelada .pl-top b, .pl-item.cancelada .pl-loc, .pl-item.cancelada .pl-meta { text-decoration: line-through; text-decoration-thickness: 2px; color: #9A5A5A; }
+.pl-cancelada { display: block; font-size: 17px; font-weight: 900; color: #fff; background: #E5484D; border-radius: 8px; padding: 4px 10px; margin-bottom: 4px; letter-spacing: .5px; }
+.pl-reconf { display: inline-block; font-size: 12px; font-weight: 800; color: #1F5E43; background: #DDF3E6; border-radius: 6px; padding: 1px 7px; margin-bottom: 2px; }

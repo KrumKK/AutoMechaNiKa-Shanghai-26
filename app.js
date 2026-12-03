@@ -718,10 +718,13 @@
   function filaPlan(e, conDia) {
     const c = confDe(e);
     const antes = movidaDe(e) ? fechaHora(e.fechaPlan) : null;
+    const cancelada = c === 'no' && !!e.canceladaEn;
     return `
-      <button class="pl-item c-${c} ${esDesg(e) ? 'desg' : ''}" data-plan="${esc(e.id)}">
+      <button class="pl-item c-${c} ${esDesg(e) ? 'desg' : ''} ${cancelada ? 'cancelada' : ''}" data-plan="${esc(e.id)}">
         <span class="pl-estado" title="${esc(CONF[c].txt)}">${CONF[c].ico}</span>
         <span class="pl-body">
+          ${cancelada ? `<span class="pl-cancelada">❌ CANCELADA${e.canceladaEn ? ' · ' + esc(horaChina(e.canceladaEn).replace(' hacia las ', ', ')) : ''}${e.canceladaPor ? ' · ' + esc(e.canceladaPor) : ''}</span>` : ''}
+          ${!cancelada && e.reconfirmada && e.reconfirmadaEn ? '<span class="pl-reconf">✔ Reconfirmada en el stand</span>' : ''}
           <span class="pl-top"><b>${esc(e.nombre || 'Sin nombre')}</b>${e.rango ? `<span class="badge rango r${esc(e.rango)}">${esc(e.rango)}</span>` : ''}${esDesg(e) ? '<span class="badge desg">♻️ Desguace</span>' : ''}${e.dependeXie ? '<span class="badge xie">Confirma Mr. Xie</span>' : ''}${e.separable ? '<span class="badge sep">⇄ se puede separar</span>' : ''}${tieneWx(e) ? '<span class="badge wxb">💬 WeChat</span>' : ''}</span>
           <span class="pl-loc">📍 ${zonaCorta(e) ? `<b class="zona-tag">${esc(zonaCorta(e))}</b> · ` : ''}${esc(ubicPlan(e))}</span>
           ${desdeHotelHTML(e)}
@@ -747,10 +750,12 @@
     const filtro = 'todos';
     const visible = e => filtro === 'todos' || !e.quien || e.quien === 'Juntos' || e.quien === filtro;
     const activas = todas.filter(e => confDe(e) !== 'no');
-    const noPueden = todas.filter(e => confDe(e) === 'no' && visible(e));
+    // Canceladas desde «A todo gas»: siguen en su día, tachadas, para ver el hueco que queda libre
+    const canceladas = todas.filter(e => confDe(e) === 'no' && e.canceladaEn && e.fecha && visible(e));
+    const noPueden = todas.filter(e => confDe(e) === 'no' && visible(e) && !canceladas.includes(e));
     const plan = state.viaje.planTrasFeria || {};
     const diasPlan = new Map((plan.dias || []).map(d => [d.fecha, d]));
-    const fechas = [...new Set([...diasPlan.keys(), ...activas.filter(e => e.fecha).map(e => e.fecha)])].sort();
+    const fechas = [...new Set([...diasPlan.keys(), ...activas.filter(e => e.fecha).map(e => e.fecha), ...canceladas.map(e => e.fecha)])].sort();
     const n = k => activas.filter(e => confDe(e) === k).length;
     const mov = activas.filter(movidaDe).length;
     const orden = (a, b) => ordQuien(a.quien) - ordQuien(b.quien) || nat(a.hora || '99', b.hora || '99') || nat(a.rango || 'Z', b.rango || 'Z') || nat(a.nombre, b.nombre);
@@ -768,6 +773,7 @@
           <div class="pl-cab"><b>${fh ? esc(diaTxt(fh)) : esc(f)}</b><span>${esc(d.titulo || '')}</span>${items.length ? `<span class="pl-cuenta">${items.length} ${items.length === 1 ? 'visita' : 'visitas'} · ✅ ${conf}</span>` : ''}</div>
           ${d.extra ? `<p class="pl-extra">${esc(d.extra)}</p>` : ''}
           ${items.length ? filasPorQuien(items) : (delDia.length ? `<p class="pl-vacio">Nada para ${esc(filtro)} este día.</p>` : '')}
+          ${canceladas.filter(e => e.fecha === f).sort(orden).map(e => filaPlan(e)).join('')}
         </div>`;
     };
     const sinDia = activas.filter(e => !e.fecha && visible(e)).sort(orden);
@@ -992,8 +998,45 @@
     return out;
   }
 
+  // Volver al stand antes de decidir la visita a fábrica: stands por los que ya hemos pasado y que tienen
+  // visita a sus instalaciones desde el 6 de diciembre (confirmada o pendiente, sin las de rango C).
+  // No cuentan en el contador. Se quitan con «Mantener visita» o «Cancelar visita».
+  const REVISITA_DESDE = '2026-12-06';
+  const conActividadViaje = e => Object.values((e && e.usuarios) || {}).some(b =>
+    (b.fotos || []).some(x => x.fecha && x.fecha >= INICIO_VIAJE) || (String(b.texto || '').trim() && b.actualizado && b.actualizado >= INICIO_VIAJE));
+  const pasadoPorStand = (e, p) => !!(e.visitado || e.visitaHecha || conActividadViaje(e) || conActividadViaje(p));
+  function revisitasGas() {
+    return feria().filter(e => {
+      const p = principal(e);
+      if (!(e.pabellon || e.stand) || !estaEnPlan(p) || confDe(p) === 'no' || p.reconfirmada) return false;
+      if (String(p.rango || '').toUpperCase() === 'C') return false;
+      const dia = p.fecha || p.fechaPlan || '';
+      return dia >= REVISITA_DESDE && pasadoPorStand(e, p);
+    }).sort((a, b) => nat(primerTrozo(a.pabellon), primerTrozo(b.pabellon)) || nat(primerTrozo(a.stand), primerTrozo(b.stand)) || nat(a.nombre, b.nombre));
+  }
+  function tarjetaRevisita(e) {
+    const p = principal(e), c = confDe(p);
+    const dia = p.fecha || p.fechaPlan;
+    const cita = (dia ? diaTxt(fechaHora(dia)) : 'sin día') + (p.hora ? ' · ' + p.hora : '') + ' · ' + CONF[c].ico + ' ' + CONF[c].corto + (p.rango ? ' · ' + p.rango : '');
+    const notas = CFG.USUARIOS.map(u => [u, String(bloque(p, u).texto || bloque(e, u).texto || '').trim()]).filter(([, t]) => t);
+    return `
+      <div class="card revisita">
+        <button class="gas-body" data-ficha="${esc(e.id)}">
+          <span class="gas-linea"><b>${esc(p.nombre || e.nombre || 'Sin nombre')}</b><span class="gas-stand">${esc(pabTxt(e.pabellon) || '¿?')} · ${esc(e.stand || '¿?')}</span></span>
+          <span class="rev-aviso">🔁 RECONFIRMAR: ¿visitamos su fábrica?</span>
+          <span class="rev-cita">🏭 ${esc(cita)}${zonaCorta(p) ? ' · ' + esc(zonaCorta(p)) : ''}</span>
+          ${notas.map(([u, t]) => `<span class="rev-nota"><b>${esc(u)}:</b> ${esc(t.length > 220 ? t.slice(0, 217) + '…' : t)}</span>`).join('')}
+        </button>
+        <div class="rev-botones">
+          <button class="btn-mantener" data-reconf="${esc(e.id)}" data-que="mantener">✓ Mantener visita</button>
+          <button class="btn-cancelar" data-reconf="${esc(e.id)}" data-que="cancelar">✗ Cancelar visita</button>
+        </div>
+      </div>`;
+  }
+
   function vistaGas() {
     const lista = pendientesGas();
+    const revis = revisitasGas();
     const cifra = n => {
       const todas = feria().filter(e => entraGas(e) && nivel(e) === n);
       const quedan = todas.filter(e => !yaVisto(e)).length;
@@ -1037,6 +1080,11 @@
         </div>
         <p class="nota-info">ℹ️ Solo salen los stands pendientes, por prioridad y, dentro de cada una, por pabellón y stand en orden alfabético y numérico. Al pulsar «He visto» desaparecen. No salen las descartadas («No interesa», «Descartada», «Visto de pasada»). Las tarjetas en rosa intenso piden algo especial. Para desmarcar una por error, usa la Ruta optimizada o la ficha.</p>
         ${html}
+      </section>
+      <section class="revisitas">
+        <h3 class="grupo rev-titulo">🔁 Volver al stand antes de decidir la visita a fábrica · ${revis.length}</h3>
+        <p class="nota-info">Stands por los que ya hemos pasado y con visita a sus instalaciones desde el 6 de diciembre (confirmada o pendiente; sin las de rango C). No cuentan en el contador. «Mantener visita» la quita de aquí y deja la cita igual. «Cancelar visita» la quita y la deja tachada como CANCELADA en el Planning post feria.</p>
+        ${revis.length ? revis.map(tarjetaRevisita).join('') : '<p class="vacio">No hay ninguna pendiente de reconfirmar.</p>'}
       </section>`;
   }
 
@@ -1911,7 +1959,7 @@
     if (bv) { toggleVisita(bv.dataset.visita); return; }
     const bd = e.target.closest('[data-documento]');
     if (bd) { abrirDocumento(bd.dataset.documento); return; }
-    const t = e.target.closest('[data-tab],[data-set],[data-nuevo],[data-editar],[data-plan],[data-ficha],[data-visitado],[data-visto],[data-present],[data-accion]');
+    const t = e.target.closest('[data-tab],[data-set],[data-nuevo],[data-editar],[data-plan],[data-ficha],[data-visitado],[data-visto],[data-reconf],[data-present],[data-accion]');
     if (!t) return;
     const d = t.dataset;
     if (d.tab) { state.tab = d.tab; ls.set('ams26:tab', d.tab); pintar(); window.scrollTo(0, 0); }
@@ -1928,6 +1976,19 @@
       // A todo gas: solo marca (nunca desmarca) y la tarjeta desaparece
       const emp = empresaPorId(d.visto);
       if (emp && !emp.visitado) { await parchear(rutaEmpresa(emp.id), { set: Object.assign({ visitado: true }, sello('visitado', true)) }); pintar(); toast('✓ Visto: ' + (emp.nombre || '')); }
+    }
+    else if (d.reconf) {
+      // Volver al stand: la decisión se guarda en la ficha principal (la del planning)
+      const p = principal(empresaPorId(d.reconf));
+      if (!p) return;
+      if (d.que === 'cancelar') {
+        if (!window.confirm('¿Cancelar la visita a la fábrica de ' + (p.nombre || 'esta empresa') + '? Quedará tachada en el Planning post feria.')) return;
+        await parchear(rutaEmpresa(p.id), { set: Object.assign({ confirmacion: 'no', reconfirmada: true }, sello('reconfirmada', true), sello('cancelada', true)) });
+        pintar(); toast('✗ Visita cancelada: ' + (p.nombre || ''));
+      } else {
+        await parchear(rutaEmpresa(p.id), { set: Object.assign({ reconfirmada: true }, sello('reconfirmada', true)) });
+        pintar(); toast('✓ Se mantiene la visita: ' + (p.nombre || ''));
+      }
     }
     else if (d.present) abrirPresentacion(d.present);
     else if (d.accion === 'menu') abrirMenu();

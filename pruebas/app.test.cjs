@@ -116,6 +116,38 @@ prueba('A todo gas: solo pendientes; «He visto» marca con hora y la tarjeta de
   assert.equal(Number(c.$('.gas-total b').textContent), Number(antes) - 1, 'el contador baja');
 });
 
+prueba('Volver al stand: sale tras pasar por el stand; «Mantener visita» la quita y no toca la cita', async () => {
+  const c = await arrancar();
+  c.$('[data-tab="gas"]').click(); await c.tick();
+  assert.equal(c.$('[data-reconf="f-01-ejemplo"]'), null, 'sin pasar por el stand no sale');
+  c.$('[data-visto="f-01-ejemplo"]').click(); await c.tick(); await c.tick();
+  assert.ok(c.$('.card.revisita [data-reconf="f-01-ejemplo"][data-que="mantener"]'), 'tras pasar por el stand sale para reconfirmar');
+  const antes = c.$('.gas-total b').textContent;
+  c.escrituras.length = 0;
+  c.$('[data-reconf="f-01-ejemplo"][data-que="mantener"]').click(); await c.tick(); await c.tick();
+  assert.equal(c.escrituras.length, 1, 'escrituras:\n         ' + resumen(c.escrituras));
+  assert.equal(c.escrituras[0].ruta, 'empresas/s-01-ejemplo.json');
+  assert.equal(c.escrituras[0].p.set.reconfirmada, true);
+  assert.equal(c.escrituras[0].p.set.confirmacion, undefined, 'no toca la confirmación');
+  assert.equal(c.$('[data-reconf="f-01-ejemplo"]'), null, 'desaparece');
+  assert.equal(c.$('.gas-total b').textContent, antes, 'no cuenta en el contador');
+});
+
+prueba('Volver al stand: «Cancelar visita» la marca como «No puede» y sale tachada en su día del Planning', async () => {
+  const c = await arrancar();
+  c.$('[data-tab="gas"]').click(); await c.tick();
+  c.$('[data-visto="f-01-ejemplo"]').click(); await c.tick(); await c.tick();
+  c.escrituras.length = 0;
+  c.$('[data-reconf="f-01-ejemplo"][data-que="cancelar"]').click(); await c.tick(); await c.tick();
+  assert.equal(c.escrituras.length, 1, 'escrituras:\n         ' + resumen(c.escrituras));
+  assert.equal(c.escrituras[0].p.set.confirmacion, 'no');
+  assert.ok(/^\d{4}-\d{2}-\d{2}T/.test(c.escrituras[0].p.set.canceladaEn));
+  c.$('[data-tab="planning"]').click(); await c.tick();
+  const fila = c.$('.pl-item.cancelada[data-plan="s-01-ejemplo"]');
+  assert.ok(fila, 'sale tachada en el planning');
+  assert.ok(fila.textContent.includes('CANCELADA'));
+});
+
 prueba('Planning: cambiar quién va solo envía "quien"', async () => {
   const c = await arrancar();
   c.$('[data-tab="planning"]').click(); await c.tick();
